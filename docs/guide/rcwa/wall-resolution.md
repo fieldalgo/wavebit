@@ -37,7 +37,7 @@ The default is `None`: the cell's own coordinates, and every solve bit for bit a
 
 ## What it accepts
 
-Rectangles along the cell's axes, or one circle or axis-aligned ellipse ({ref}`below <wall-resolution-circles>`), with `factorization='li'` in a rectangular cell; isotropic, non-magnetic materials in the layers, metals included; lossless dielectric half-spaces; one incident plane wave from either side, at any angle; any number of layers, uniform ones included; the scattering-matrix algorithm (`algorithm='smm'`, the default) and the second-order formulation. NumPy, JAX and PyTorch, at double precision; on JAX and PyTorch, derivatives with respect to the materials, the wavelength and the incident angle, and on JAX `jax.jit` and `jax.vmap` over them ({ref}`below <wall-resolution-transforms>`).
+Rectangles along the cell's axes, or one circle or axis-aligned ellipse ({ref}`below <wall-resolution-circles>`), with `factorization='li'` in a rectangular cell; isotropic, non-magnetic materials in the layers, metals included; lossless dielectric half-spaces; one incident plane wave from either side, at any angle; any number of layers, uniform ones included; the scattering-matrix algorithm (`algorithm='smm'`, the default) and the second-order formulation. NumPy, JAX and PyTorch, at double precision; on JAX and PyTorch, derivatives with respect to the materials, the wavelength, the incident angle and a rectangle's size and centre, and on JAX `jax.jit` and `jax.vmap` over them ({ref}`below <wall-resolution-transforms>`).
 
 Everything else is refused by name with the code `rcwa.unsupported`, at `rcwa.check` as at `rcwa.run`:
 
@@ -50,7 +50,7 @@ Everything else is refused by name with the code `rcwa.unsupported`, at `rcwa.ch
 - two walls too close for the stretch to hold between them (a piece of the stretched cell is `period / number of walls` wide whatever its physical width);
 - `Outputs(scattering=True)`;
 - `precision='single'`: the stretch makes the layer operators large where they meet the walls, and single-precision rounding then moved `R` and `T` by up to a few percent in the measurements ({ref}`why <wall-resolution-single-precision>`).
-- a traced or differentiated geometry -- a size, centre, radius, angle or the cell -- under `jax.grad`, `jax.jit`, `jax.vmap` or a PyTorch tensor that requires grad, refused at its path ({ref}`below <wall-resolution-transforms>`);
+- a traced or differentiated cell, rectangle angle, or circle's or ellipse's radius or centre, under `jax.grad`, `jax.jit`, `jax.vmap` or a PyTorch tensor that requires grad, refused at its path ({ref}`below <wall-resolution-transforms>`);
 - under `jax.jit` or `jax.vmap`, a traced half-space permittivity.
 
 A rectangle as long as the period along one axis has no wall across that axis, and that axis is not stretched: a lamellar grating is stretched along its one direction.
@@ -58,7 +58,7 @@ A rectangle as long as the period along one axis has no wall across that axis, a
 (wall-resolution-transforms)=
 ## Derivatives, `jax.jit` and `jax.vmap`
 
-The materials of the layers, the wavelength and the incident angle may be traced or differentiated; the geometry is read as numbers.
+The materials of the layers, the wavelength, the incident angle and a rectangle's size and centre may be traced or differentiated; the cell and the circles' and ellipses' geometry are read as numbers.
 
 ```python
 import jax
@@ -80,11 +80,12 @@ sweep = jax.vmap(reflectance, in_axes=(None, 0))(-20.0, jnp.linspace(850.0, 950.
 ```
 
 - **What may move.** The permittivities of the regions and backgrounds, the wavelength and `theta`: under `jax.grad` (eagerly or inside `jax.jit`), `jax.jit`, `jax.vmap`, and PyTorch autograd. `phi` takes the same code and was not measured. A half-space's permittivity may be differentiated eagerly (measured once); under `jax.jit` or `jax.vmap` it has to be a constant `Material`.
-- **What may not.** The coordinates are built from the walls' positions as numbers, so a size, centre, radius, angle or the cell that is traced or carries a derivative is refused with `rcwa.unsupported` at its path, on JAX and PyTorch alike. Write the geometry as numbers inside the transformed function, as above. A derivative with respect to the geometry would have to move the coordinates with the walls; it is not implemented.
+- **A rectangle's size and centre** may move as well, on JAX (eagerly, under `jax.jit` and `jax.vmap`) and PyTorch: the coordinates then move with the walls and the derivative runs through them, the half-spaces' plane waves and a field's sample points. Which edges are walls, how many there are and in what order is decided where the geometry has numbers -- at the point being differentiated eagerly, and at `rcwa.prepare` under `jax.jit` or `jax.vmap`. A transformed run whose edges leave that order (two walls meet or cross, a wall reaches the cell's edge, an edge of one layer crosses one of another, rectangles that touched part, two walls come closer than the stretch can hold) answers NaN and `result.validity.checks['numerical_finite']` is false; eagerly the run takes the new order, or refuses by name what a run on numbers refuses. Rectangles of one material that touch are taken to move together: move both edges, as one variable. On a single layer, `R` and `T` do not depend on where the layer's pattern sits, and their derivative with respect to a centre is zero.
+- **What may not.** The cell's period, a rectangle's angle and a circle's or an ellipse's radius and centre are read as numbers, so when traced or carrying a derivative they are refused with `rcwa.unsupported` at their path, on JAX and PyTorch alike. Write them as numbers inside the transformed function, as above.
 - **Under `jax.jit` and `jax.vmap`** the run makes the decisions an eager run makes on numbers -- which orders propagate, which of the half-space's modes their plane waves replace -- as array operations, and agrees with the eager run to rounding. Where an eager run would refuse (too few orders to hold a half-space's plane waves), the transformed run answers NaN and `result.validity.checks['numerical_finite']` is false.
-- **Fields.** `result.field(...)` takes a derivative eagerly. Under `jax.jit` or `jax.vmap` it is refused (`reconstruction`): its sample points are read as numbers.
+- **Fields.** `result.field(...)` takes a derivative eagerly, a rectangle's size and centre included. Under `jax.jit` or `jax.vmap` it is refused (`reconstruction`): its sample points are read as numbers, and with a traced rectangle the piece of the coordinate that holds each one is read from the walls' values.
 - **Touching rectangles of one material** make no wall, as without a transform. Under `jax.jit` or `jax.vmap` a traced material cannot be compared by value: one traced value written for several rectangles (the same variable, or the same `Material`) is one material, and two different traced values are two. Where two different traced values turn out equal on a touching edge, the run answers NaN rather than solve in coordinates the eager run would not take.
-- **How it is checked.** Derivatives against central differences on a metal block and a metal circle, jitted and vmapped runs against eager ones, and JAX against PyTorch ({ref}`the measurements <wall-resolution-transforms-measured>`).
+- **How it is checked.** Derivatives against central differences on a metal block and a metal circle, and with respect to the rectangles' sizes and centres on four stacks of blocks; jitted and vmapped runs against eager ones, and JAX against PyTorch ({ref}`the measurements <wall-resolution-transforms-measured>`).
 
 (wall-resolution-circles)=
 ## Circles and ellipses
