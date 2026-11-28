@@ -123,6 +123,45 @@ def test_a_two_layer_size_derivative_matches_central_differences():
     assert abs(gradient - central) <= 1e-6 * abs(central)
 
 
+@pytest.mark.parametrize('name, start, block', [
+    ('sx', 200.0, {'cx': 150.0}),
+    ('sy', 200.0, {'cx': 150.0, 'cy': 160.0}),
+], ids=['across-the-x-edge', 'across-a-corner'])
+def test_a_rectangle_across_the_cell_edge_takes_a_size_derivative(name, start, block):
+    """A rectangle across the cell edge is the pieces the edges cut it into; a piece's edge at
+    the cell edge stays there and the other moves with the rectangle. Central differences at
+    steps 1e-2 and 1e-3 agree to 6.1e-9 (x) and 4.3e-8 (corner); measured 2.8e-9 and 4.7e-8 on
+    JAX (criterion K1, 1e-6)."""
+    torch = pytest.importorskip('torch')
+    build = lambda t: _block(**{name: t}, **block)
+    central = _central(build, start)
+    from_jax = float(jax.grad(lambda t: jnp.sum(rcwa.run(build(t), numerics=_numerics(),
+                                                         backend='jax').R))(start))
+    x = torch.tensor(start, dtype=torch.float64, requires_grad=True)
+    (from_torch,) = torch.autograd.grad(
+        rcwa.run(build(x), numerics=_numerics(), backend='torch').R.sum(), x)
+    assert abs(from_jax - central) <= 1e-6 * abs(central)
+    assert abs(from_torch.item() - central) <= 1e-6 * abs(central)
+    assert abs(from_torch.item() - from_jax) <= 1e-9 * abs(from_jax)
+
+
+@pytest.mark.slow
+def test_a_rectangle_across_a_corner_takes_a_centre_derivative():
+    """Beside a block, a rectangle across the corner moves along y: every piece's free edge moves
+    and the gap to the block changes. At orders (4, 4) on this cell, steps 1e-2 and 1e-3 agree to
+    1.3e-7; measured 9.6e-8. Its centre along x is not a reference here: the two steps differ by
+    5e-6 to 2e-5 at the cells tried (165 to 195)."""
+    numerics = _numerics(orders=(4, 4))
+
+    def pair(cy):
+        return _problem([_rect((200.0, 200.0), (-40.0, 0.0)), _rect((100.0, 160.0), (180.0, cy))])
+
+    central = _central(pair, 150.0, numerics=numerics)
+    gradient = float(jax.grad(lambda t: jnp.sum(rcwa.run(pair(t), numerics=numerics,
+                                                         backend='jax').R))(150.0))
+    assert abs(gradient - central) <= 1e-6 * abs(central)
+
+
 # --------------------------------------------------------------------------- jit and vmap
 
 
