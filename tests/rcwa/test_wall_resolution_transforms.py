@@ -182,10 +182,12 @@ def test_the_report_claims_the_transforms_on_jax():
 # --------------------------------------------------------------------------- refusals
 
 
-GEOMETRY = [('P1', 'size', 'stack.layers[0].regions[0].geometry.size'),
-            ('P1', 'center', 'stack.layers[0].regions[0].geometry.center'),
-            ('C1', 'radius', 'stack.layers[0].regions[0].geometry.radius'),
-            ('C1', 'period', 'stack.cell')]
+# A rectangle's size and centre are solved under a trace since 2026-11-28
+# (test_wall_resolution_geometry.py); a circle's geometry and the cell are still read as numbers.
+GEOMETRY = [('C1', 'radius', 'stack.layers[0].regions[0].geometry.radius'),
+            ('C1', 'center', 'stack.layers[0].regions[0].geometry.center'),
+            ('C1', 'period', 'stack.cell'),
+            ('P1', 'period', 'stack.cell')]
 
 
 @pytest.mark.parametrize('shape, name, path', GEOMETRY)
@@ -207,7 +209,7 @@ def test_a_traced_geometry_is_refused_by_its_path(shape, name, path, transform):
             (jax.jit(run)(value) if transform == 'jit'
              else jax.vmap(run)(jnp.asarray([value, value + 1.0])))
     assert caught.value.code == 'rcwa.unsupported' and caught.value.path == path
-    assert 'wall_resolution builds its coordinates from the walls as numbers' in str(caught.value)
+    assert 'wall_resolution builds its coordinates from it as numbers' in str(caught.value)
 
 
 def test_a_traced_half_space_is_refused_under_jit():
