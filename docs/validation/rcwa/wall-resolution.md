@@ -431,7 +431,9 @@ Four stacks, metal -20+1.5j, 150 nm per layer, 400 nm cell in air, 900 nm, p, `G
 
 The misses are of two kinds: a derivative that is zero against a difference that is rounding, and two backends rounding one calculation differently at order 5. Neither is an error against a stable difference; they are recorded as not met because the criteria were written that way.
 
-**Not measured here.** Derivatives with respect to rectangles that cross the cell's edge (the pieces the cell edges cut them into), a field derivative at order 5, PyTorch under a topology change inside a transform (PyTorch has none), macOS and Windows.
+**A rectangle across the cell's edge.** Measured afterwards, on the same date and versions, once such a rectangle is the pieces the cell edges cut it into: a piece's edge at the cell edge stays there and its other edge moves with the rectangle. Cells kept by K1's rule (steps 1e-2 and 1e-3 nm agreeing to 1e-7, here at most 1.3e-7). A block of 200 by 200 nm centred at x = 150 nm (across the x edge), its width at order 3: steps agree to 6.1e-9, JAX 2.8e-9 off. The same block centred at (150, 160) nm (across a corner), its height at order 3: steps agree to 4.3e-8, JAX 4.7e-8 off. A rectangle of 100 by 160 nm at (180, 150) nm (across a corner) beside a block of 200 by 200 nm at (-40, 0) nm, its centre y at order 4: steps agree to 1.3e-7, JAX 9.6e-8 off. Its centre x was not a reference: at x = 165 to 195 nm the two steps differed by 5e-6 to 2e-5. `test_wall_resolution_geometry.py` holds the first two on JAX and PyTorch and the third on JAX.
+
+**Not measured here.** A field derivative at order 5, PyTorch under a topology change inside a transform (PyTorch has none), macOS and Windows.
 
 ## Not measured
 
