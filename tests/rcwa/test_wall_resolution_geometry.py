@@ -102,22 +102,24 @@ def test_a_field_takes_a_centre_derivative_eagerly():
 
 
 @pytest.mark.slow
-def test_a_two_layer_centre_derivative_matches_central_differences():
-    """The second layer's walls are coordinate lines of the first; its centre moves the solve
-    relative to the first block. At orders (5, 5), where this stack solves; measured 1.2e-7."""
+def test_a_two_layer_size_derivative_matches_central_differences():
+    """The second layer's walls are coordinate lines of the first. At orders (5, 5), where this
+    stack solves, on the one cell of its kind whose difference is stable (steps 1e-2 and 1e-3
+    agree to 3.3e-9): measured 1.8e-8. Its centre cells read 4 to 5 digits alike between the two
+    steps but not 1e-7, so they are not a reference; a centre derivative is pinned on the field."""
     numerics = _numerics(orders=(5, 5))
 
-    def stack(cx):
+    def stack(sx):
         return rcwa.Problem(
             units=Units(length='nm'), stack=rcwa.Stack(period=(P, P), layers=[
                 rcwa.Layer(thickness=H, regions=[_rect((200.0, 200.0), (0.0, 0.0))]),
-                rcwa.Layer(thickness=H, regions=[_rect((160.0, 120.0), (cx, 30.0))])]),
+                rcwa.Layer(thickness=H, regions=[_rect((sx, 120.0), (40.0, 30.0))])]),
             excitation=rcwa.Excitation(wavelength=900.0, sources=[rcwa.PlaneWave(
                 side='top', polarization='p', theta=0.35)]))
 
-    central = _central(stack, 40.0, numerics=numerics)
+    central = _central(stack, 160.0, numerics=numerics)
     gradient = float(jax.grad(lambda t: jnp.sum(rcwa.run(stack(t), numerics=numerics,
-                                                         backend='jax').R))(40.0))
+                                                         backend='jax').R))(160.0))
     assert abs(gradient - central) <= 1e-6 * abs(central)
 
 
