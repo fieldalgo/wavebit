@@ -1,0 +1,29 @@
+python 3.12.3  Linux x86_64  logical CPUs 4
+cpu Intel(R) Xeon(R) Processor @ 2.10GHz
+wavebit 0.0.5  numpy 2.5.5  scipy 1.18.1
+thread settings library defaults
+
+interfaces: N = 4 against the primitive cell, shape_normal_method="interfaces" (experimental)
+    M   T(N=4) - T(1)   phase(N=4) - phase(1) (rad)   time (s)
+    3   +1.577e-08      -1.358e-06                    86.5
+    4   +1.133e-08      -1.183e-06                    89.7
+python 3.12.3  Linux x86_64  logical CPUs 4
+cpu Intel(R) Xeon(R) Processor @ 2.10GHz
+wavebit 0.0.5  numpy 2.5.5  scipy 1.18.1
+thread settings library defaults
+
+lattice_sum: N = 4 against the primitive cell, shape_normal_method="interfaces" (experimental), which reads the lattice sum
+    columns: T, zero-order phase (rad), |zero-order amplitude|, largest projector coefficient
+    and its DC term, each as a difference; coefficients compared at the primitive orders
+
+  M = 3: near radius 75.777 nm (primitive), 157.743 nm (supercell), a split and not an input; normal grid (1024, 1024) and (1024, 1024), (1024, 256) on grid / 4
+    difference                                    T           phase       |amplitude|  coefficient (DC)       time (s)
+    supercell minus primitive                   +1.5766e-08  -1.3575e-06  1.10e-06     5.49e-07 (4.3e-07)       68.9
+    primitive on grid / 4 minus primitive       +1.5766e-08  -1.3575e-06  1.10e-06     5.49e-07 (4.3e-07)        5.5
+    supercell minus primitive on grid / 4       -5.7732e-15  +9.2134e-14  7.50e-14     4.88e-15 (4.9e-15)       68.9
+
+  M = 4: near radius 75.777 nm (primitive), 157.743 nm (supercell), a split and not an input; normal grid (1024, 1024) and (1024, 1024), (1024, 256) on grid / 4
+    difference                                    T           phase       |amplitude|  coefficient (DC)       time (s)
+    supercell minus primitive                   +1.1328e-08  -1.1829e-06  9.63e-07     5.49e-07 (4.3e-07)       65.9
+    primitive on grid / 4 minus primitive       +1.1328e-08  -1.1829e-06  9.63e-07     5.49e-07 (4.3e-07)        7.3
+    supercell minus primitive on grid / 4       +1.0547e-14  +1.0052e-14  9.01e-15     5.25e-15 (4.9e-15)       65.9

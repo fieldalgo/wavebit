@@ -19,23 +19,34 @@ The parts, in the order of the argument:
   convergence N = 2 against the primitive cell at M = 3 to 9, both against the primitive cell at
               M = 14.
   interfaces  the comparison at M = 3 and 4 with ``shape_normal_method='interfaces'``
-              (experimental; about ten minutes a pair on four cores).
-  cause       what is left under ``'interfaces'``: two inputs of its normal field are read off the
+              (experimental). Until 2026-11-29 that setting read the compact boundary measure
+              (about ten minutes a pair on four cores); it now reads the lattice sum.
+  cause       what was left under ``'interfaces'`` while it read the compact measure, which the
+              default still reads on painted layers: two inputs of that field are read off the
               cell rather than the structure, the kernel radius R (half the longest diagonal of the
               reduced cell) and the sample grid (``shape_nvf_grid_size`` per side of the cell, so the
               supercell takes 1/N of the samples per primitive period along a1). The primitive cell is
               solved with neither, one or both of the supercell's inputs and the supercell with the
               primitive cell's R, at M = 3 and 4, and the projector coefficients each solve builds are
-              compared at the primitive orders (about 40 minutes on four cores at 2.30 GHz).
+              compared at the primitive orders (about 40 minutes on four cores at 2.30 GHz). The
+              part holds the solves on the compact measure, so it measures what it did.
+  lattice_sum what is left under ``'interfaces'`` now. The lattice sum has no radius to read off
+              the cell, so only the sample grid remains: the supercell and the primitive cell on
+              the supercell's sampling (grid / N along a1) are compared with the primitive cell,
+              and with each other, at M = 3 and 4.
 
 Run from the repository root:
 
     python studies/rcwa/supercell_normal_field/supercell_normal_field.py
     python studies/rcwa/supercell_normal_field/supercell_normal_field.py --part interfaces
     python studies/rcwa/supercell_normal_field/supercell_normal_field.py --part cause
+    python studies/rcwa/supercell_normal_field/supercell_normal_field.py --part lattice_sum
 
-The three printed logs, concatenated in that order, are
-``studies/rcwa/supercell_normal_field/records/supercell_normal_field.log``. The write-up is §10 of
+The first three printed logs, concatenated in that order, are
+``studies/rcwa/supercell_normal_field/records/supercell_normal_field.log``, as measured on
+2026-11-24, when ``'interfaces'`` read the compact measure.
+``records/supercell_normal_field_lattice_sum.log`` holds ``interfaces`` and ``lattice_sum`` as
+measured on 2026-11-29. The write-up is §10 of
 ``docs/validation/rcwa/normal-field-known-limits.md``.
 """
 
@@ -222,16 +233,26 @@ def part_interfaces():
 
 
 @contextlib.contextmanager
-def _interfaces_inputs(radius=None, grid_divisor=1):
+def _interfaces_inputs(radius=None, grid_divisor=1, compact=False):
     """Solve with the 'interfaces' kernel radius set to ``radius`` (None keeps the cell's own) and
     the second axis of the normal grid divided by ``grid_divisor``; record what each solve used.
 
     Both are module-level lookups inside the solve, so a wrapper replaces them for its duration:
     ``integrated_normal._sparse_fields`` receives the radius the cell gives, and
     ``boundary.normal_projector_coeffs`` receives the grid and returns the projector coefficients.
+
+    ``compact`` holds the solve on the compact measure, whose radius enters the answer; under
+    the lattice sum the radius only places the split between its two parts, so forcing one
+    part's radius there would not be a field of anything.
     """
+    assert compact or radius is None
     seen = {'radius': [], 'grid': [], 'coefficients': []}
     sparse, coefficients = integrated_normal._sparse_fields, boundary.normal_projector_coeffs
+    fields = boundary.material_projector_fields
+
+    def compact_fields(*args, **options):
+        options['lattice_sum'] = False
+        return fields(*args, **options)
 
     def forced_sparse(pts, grid, A, E, L2, valid, contrast, nx, ny, own, *rest):
         seen['radius'].append(float(own))
@@ -246,14 +267,17 @@ def _interfaces_inputs(radius=None, grid_divisor=1):
         return out
 
     integrated_normal._sparse_fields, boundary.normal_projector_coeffs = forced_sparse, forced_coefficients
+    if compact:
+        boundary.material_projector_fields = compact_fields
     try:
         yield seen
     finally:
         integrated_normal._sparse_fields, boundary.normal_projector_coeffs = sparse, coefficients
+        boundary.material_projector_fields = fields
 
 
-def _arm(count, order, radius=None, grid_divisor=1):
-    with warnings.catch_warnings(), _interfaces_inputs(radius, grid_divisor) as seen:
+def _arm(count, order, radius=None, grid_divisor=1, compact=False):
+    with warnings.catch_warnings(), _interfaces_inputs(radius, grid_divisor, compact) as seen:
         warnings.simplefilter('ignore', rcwa.diagnostics.ExperimentalWarning)
         started = time.perf_counter()
         transmitted, zero = solve(count, order, shape_normal_method='interfaces')
@@ -282,22 +306,23 @@ def _difference(a, b):
 
 def part_cause():
     count = 4
-    print(f'\ncause: N = {count} against the primitive cell, shape_normal_method="interfaces" (experimental)')
+    print(f'\ncause: N = {count} against the primitive cell, shape_normal_method="interfaces" (experimental)'
+          ' held on the compact measure')
     print('    columns: T, zero-order phase (rad), |zero-order amplitude|, largest projector coefficient')
     print('    and its DC term, each as a difference; coefficients compared at the primitive orders')
     for order in (3, 4):
-        primitive = _arm(1, order)
-        supercell = _arm(count, order)
+        primitive = _arm(1, order, compact=True)
+        supercell = _arm(count, order, compact=True)
         r1, rn = primitive['radius'], supercell['radius']
         print(f'\n  M = {order}: kernel radius R {r1:.3f} nm (primitive), {rn:.3f} nm (supercell); '
               f'normal grid {primitive["grid"]} in both')
         arms = (
             ('supercell', supercell, primitive),
-            ('primitive, supercell R', _arm(1, order, radius=rn), primitive),
-            (f'primitive, grid / {count}', _arm(1, order, grid_divisor=count), primitive),
-            (f'primitive, supercell R, grid / {count}', _arm(1, order, radius=rn, grid_divisor=count),
-             primitive),
-            ('supercell, primitive R', _arm(count, order, radius=r1), primitive),
+            ('primitive, supercell R', _arm(1, order, radius=rn, compact=True), primitive),
+            (f'primitive, grid / {count}', _arm(1, order, grid_divisor=count, compact=True), primitive),
+            (f'primitive, supercell R, grid / {count}',
+             _arm(1, order, radius=rn, grid_divisor=count, compact=True), primitive),
+            ('supercell, primitive R', _arm(count, order, radius=r1, compact=True), primitive),
         )
         print('    arm minus the primitive cell             T           phase       |amplitude|  '
               'coefficient (DC)       time (s)')
@@ -324,15 +349,44 @@ def part_cause():
               f'interaction {total-alone_r-alone_g:+.1e}')
 
 
+def part_lattice_sum():
+    count = 4
+    print(f'\nlattice_sum: N = {count} against the primitive cell, shape_normal_method="interfaces" '
+          '(experimental), which reads the lattice sum')
+    print('    columns: T, zero-order phase (rad), |zero-order amplitude|, largest projector coefficient')
+    print('    and its DC term, each as a difference; coefficients compared at the primitive orders')
+    for order in (3, 4):
+        primitive = _arm(1, order)
+        supercell = _arm(count, order)
+        coarse = _arm(1, order, grid_divisor=count)
+        print(f'\n  M = {order}: near radius {primitive["radius"]:.3f} nm (primitive), '
+              f'{supercell["radius"]:.3f} nm (supercell), a split and not an input; '
+              f'normal grid {primitive["grid"]} and {supercell["grid"]}, {coarse["grid"]} on grid / {count}')
+        print('    difference                                    T           phase       |amplitude|  '
+              'coefficient (DC)       time (s)')
+        for label, a, b in (
+                ('supercell minus primitive', supercell, primitive),
+                (f'primitive on grid / {count} minus primitive', coarse, primitive),
+                (f'supercell minus primitive on grid / {count}', supercell, coarse)):
+            dt, dphase, da, dc_max, dc_dc = _difference(a, b)
+            print(f'    {label:42s}  {dt:+.4e}  {dphase:+.4e}  {da:.2e}     {dc_max:.2e} ({dc_dc:.1e})'
+                  f'     {a["seconds"]:6.1f}', flush=True)
+        # On one sampling nothing differs between the two cells at the primitive orders.
+        dt, _, da, dc_max, _ = _difference(supercell, coarse)
+        assert abs(dt) < 1e-12 and da < 1e-12 and dc_max < 1e-12
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
-    parser.add_argument('--part', choices=('main', 'interfaces', 'cause'), default='main')
+    parser.add_argument('--part', choices=('main', 'interfaces', 'cause', 'lattice_sum'), default='main')
     arguments = parser.parse_args()
     environment()
     if arguments.part == 'interfaces':
         part_interfaces()
     elif arguments.part == 'cause':
         part_cause()
+    elif arguments.part == 'lattice_sum':
+        part_lattice_sum()
     else:
         part_rule()
         part_field()

@@ -5596,9 +5596,12 @@ class CoreFactorizationMixin:
         structure described two ways -- tiles, or a painting -- reads two ways.
 
         ``'interfaces'`` sends every shape layer down the boundary route, overlapping or not,
-        so the field is the interfaces' whatever description produced them. Experimental: it
-        has no independent reference yet, it is not shown to be more accurate than the default
-        at a given order, and a curved layer costs far more than the closed form. See
+        so the field is the interfaces' whatever description produced them, and integrates
+        over every periodic image (the lattice sum of §1c), so it is the same in whichever cell
+        the structure is written. The default's painted layers keep the compact kernel.
+        Experimental: it has no independent reference yet, it is not shown to be more
+        accurate than the default at a given order, and a curved layer costs far more than the
+        closed form. See
         :class:`~wavebit.rcwa._engine.enums.ShapeNormalMethod`.
 
         Read by the scalar shape NVF build with the linear projector. Like

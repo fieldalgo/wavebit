@@ -80,8 +80,9 @@ class Numerics:
     :class:`~wavebit.rcwa.ProfiledLayer`; ``None`` means ``Slicing()``.
 
     ``shape_normal_method='interfaces'`` is experimental: under shape NVF it builds every shape
-    layer's normal field from the interfaces of the resolved structure, overlapping or not,
-    where the default ``'per_shape'`` builds a layer of disjoint shapes shape by shape.
+    layer's normal field from the interfaces of the resolved structure and all their periodic
+    images, overlapping or not, where the default ``'per_shape'`` builds a layer of disjoint
+    shapes shape by shape.
     """
     orders: tuple = (0, 0)
     algorithm: str = 'smm'

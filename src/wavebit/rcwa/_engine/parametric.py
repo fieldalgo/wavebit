@@ -3001,7 +3001,9 @@ def to_conv_mat_parametric_layers(layer_shapes, half_width_u, half_width_v, latt
 
     ``every_shape_layer_on_interfaces`` is the solver's ``shape_normal_method='interfaces'``:
     every layer holding a shape takes the boundary route, overlapping or not, so its normal
-    field is the interfaces' line integral rather than the closed form's. Read under NVF with
+    field is the interfaces' line integral rather than the closed form's, and the integral is
+    the lattice sum over every periodic image rather than the compact kernel, whose radius is
+    a length of the cell. Read under NVF with
     the linear projector only (the solver refuses it elsewhere, and so does this function). A
     frozen ``None`` plan on a shape layer cannot serve it -- that slot means "sum this layer"
     -- and is refused rather than summed.
@@ -3052,6 +3054,12 @@ def to_conv_mat_parametric_layers(layer_shapes, half_width_u, half_width_v, latt
             # the layer stays here -- exact, and cheaper.
             from wavebit.rcwa._engine.boundary import to_conv_mat_boundary_layer
             options = {}
+            if every:
+                # The method that reads the structure's interfaces alone reads them from every
+                # periodic image, so no length of the cell enters either
+                # (:mod:`.integrated_normal`). A layer the default sends here keeps the compact
+                # measure: its answers are the default's, and those do not move.
+                options['lattice_sum'] = True
             if laurent:
                 options['laurent'] = True
             elif nvf_projector == 'circular':
