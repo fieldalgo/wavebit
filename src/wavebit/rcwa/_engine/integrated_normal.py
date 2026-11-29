@@ -51,8 +51,8 @@ _NEAR_FRACTION = 0.25
 #: at this reach and 6.6e-6 at forty.
 _WINDOW_ORDER = 9
 #: Reciprocal terms kept: ``|k| * radius`` up to this. The transform has fallen by eleven
-#: decades there (:func:`_far_transform`). The series costs little beside the near part: a
-#: quarter of a second of fifteen for a 256-gon on the default grid.
+#: decades there (:func:`_far_transform`). The series costs little beside the near part:
+#: half a second of seventeen for a 256-gon on the default grid.
 _SERIES_REACH = 60.0
 #: Entries per ``(reciprocal terms x intervals)`` temporary of :func:`_far_fields`.
 _SERIES_BLOCK = 2_000_000
@@ -280,9 +280,11 @@ def _far_fields(xp, grid, lattice, transform, dtype, radius, a, e, l2, weight, n
     kx = two_pi * (m1 * a2y - m2 * a1y) / det
     ky = two_pi * (m2 * a1x - m1 * a2x) / det
     # The zero order's square root has no slope to give a traced cell.
-    k2 = kx * kx + ky * ky
-    positive = k2 > 0
-    modulus = xp.where(positive, xp.sqrt(xp.where(positive, k2, xp.ones_like(k2))), xp.zeros_like(k2))
+    square = kx * kx + ky * ky
+    positive = square > 0
+    modulus = xp.where(
+        positive, xp.sqrt(xp.where(positive, square, xp.ones_like(square))), xp.zeros_like(square)
+    )
     gain = _far_transform(xp, modulus * radius) * radius / xp.abs(det)
 
     length = xp.sqrt(l2)
