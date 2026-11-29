@@ -312,6 +312,58 @@ model dependence matter; their different fixtures do not establish the mechanism
 of this oscillation. All failed time comparisons remain failed at their original
 limits. No solver, source bandwidth or acceptance tolerance changed in this follow-up.
 
+## Slow growth below the specular light line (2026-11-29)
+
+The records above followed the oscillation near .777 and the growth that a
+stabilizing loss suppresses. A count of every mode of a continuum model of this
+cell found one more growing mode in every boundary tried: a slab mode just below
+the specular light line (.2588), at **f ≈ .258**. The model is the grating
+between two PEC-backed graded stretches; its zeros were counted with the
+argument principle over frequencies .05–1.6. The mode was then measured in the
+solver on the conical p fixture: 40 cells per wavelength, the original
+`df=.15`, cutoff `1e-6`, CPU/JAX. Three E_z point records were demodulated at
+the mode frequency, and the rate is the slope of the log amplitude per centre
+period.
+
+| Boundary | Stabilizing loss | Periods | Rate of the .258 component | Continuum model | Rate of the .541 resonance |
+|---|---:|---:|---|---:|---:|
+| 96 cells (depth 2.4), `kappa_max=2`, clearances .8 / 1.4 | 0 | 2560 | +1.726e-3 | +1.749e-3 | +1.703e-3 |
+| same | .003 | 2560 | no growing line | not modelled | -1.073e-3 |
+| 192 cells (depth 4.8), `kappa_max=8`, clearances 1.6 / 2.8 | 0 | 12800 | +2.584e-4 | +2.599e-4 | -3.095e-4 |
+| same | .003 | 12800 | no growing line | not modelled | -4.061e-4 |
+
+- **Pure stretch.** The mode grows with both boundaries, and the continuum model
+  predicts the measured rates within 1.4 %. The model's rates for the .541
+  resonance are +1.772e-3 and -3.071e-4. The second boundary removes that
+  growth; it slows this one by a factor of 6.7 and does not remove it. In the
+  model none of six boundaries (depth up to 12 at the `kappa_max=2` profile,
+  clearances up to three times the fixture's) removes it; the slowest rate is
+  1.65e-4.
+- **Size.** In the 12800-period run the component is 1.3e-7 at the
+  reflection-side point after 12000 periods, 2e-5 of the largest field recorded
+  after period 160. The scattering records up to 6400 periods are not
+  contradicted. The amplitude grows e-fold in about 3900 periods.
+- **Stabilizing loss .003.** No growing line remains with either boundary; the
+  band falls to 1.6e-14 and to the 1e-16 floor. The loss also changes physical
+  decay: the .541 resonance decays 3.5 and 1.3 times faster than the -3.071e-4
+  of the second boundary without loss. With `kappa_max=8` the solver warns that
+  its loss table applies to `kappa_max=2` only, so the .003 there is one
+  measured value, not a table entry.
+- **How the loss rows were read.** The registered narrow-band fit (Kaiser
+  window, beta 12) found only a falling residue that is not an exponential. A
+  stronger window (beta 30) showed a decaying line at -6.2e-3 and -2.0e-3 and
+  nothing growing.
+
+This is a measured instance of the caution in the
+[absorber guide](../../guide/fdtd/model.md): a deeper layer, a larger real
+stretch and more clearance did not make the termination passive for a weakly
+bound mode. It covers this cell and transverse wavevector at 40 cells per
+wavelength on CPU. Not run: 80 cells, other structures, other loss values. The
+model and analysis are research code outside this repository; the runs use the
+conical scene of `tests/fdtd/check_planewave_acceptance.py` with the boundary
+changed as stated. No solver, default, tolerance, golden or support decision
+changed.
+
 ## Source-specific M1 regression qualification (2026-10-22)
 
 The original hard-source M1 p regression recorded an n20 maximum amplitude

@@ -386,7 +386,10 @@ stencil의 지원 범위는 그대로입니다. 진공 속 구 하나와 미분�
 기존 grazing 허용 규칙은 유지합니다. 연속체 감쇠는 실수 stretch에 무관하지만 유한 격자
 반사는 그렇지 않습니다. 안정화된 면의 정확한 이산 반사와 순수 stretch 대조 모두 요청한
 `kappa_max`를 사용합니다. 이 검사를 통과해도 모든 모드의 수동성이나 무한 시간 안정성을
-보장하지 않습니다. 이 옵션은 일반 FDTD API에 속하며 별도 `fdtd.native` API는 바뀌지 않습니다.
+보장하지 않습니다. 측정한 한 셀에서는 light line 바로 아래의 슬랩 모드가 `kappa_max=8`, 더 깊은
+층, 두 배의 여유 거리에서도 느리게 커졌고 `stabilizing_loss=.003`을 넣자 멈췄습니다
+([측정, "정반사 light line 바로 아래의 느린 성장" 절](../../validation/fdtd/fdtd-planewave-acceptance.md)).
+이 옵션은 일반 FDTD API에 속하며 별도 `fdtd.native` API는 바뀌지 않습니다.
 
 ### Grazing 거절 뒤 설정 바꾸기
 
