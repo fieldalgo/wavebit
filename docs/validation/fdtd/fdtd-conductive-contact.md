@@ -243,8 +243,10 @@ empty run. What was not matched:
 
 What the comparison shows:
 
-- **Reflection.** Wavebit's error is the smallest at every wavelength: 2.5 to
-  18 times below smoothed Meep and more than 50 times below the two staircases.
+- **Reflection.** On this polarization and grid phase Wavebit's error is the
+  smallest at every wavelength: 2.5 to 18 times below smoothed Meep and more
+  than 50 times below the two staircases. The next subsection shows how far
+  that carries.
 - **Transmission.** Every tool's error is within a factor of two of Wavebit's.
   Smoothed Meep is the smallest and FDTDX the largest at each wavelength.
 - **Late-time change.** With the current launch Wavebit's change from 60 to 120
@@ -255,6 +257,59 @@ What the comparison shows:
   reflection error 3.9 to 15 times and its transmission error 2.6 to 5.1 times.
   The external values are therefore context, not a reference, and a similar
   error in another tool does not establish a common limit.
+
+### Other polarization and grid phase
+
+The table above is one polarization on one placement of the grid against the
+films. The same comparison was repeated on 2026-11-28 for p at grid phase .125
+and for s at .375 and .125, with Meep 1.35.0 and FDTDX 0.6.3 and everything
+else matched as above. FDTDX can only place the interfaces on grid nodes, so
+its s run has its own rows. The values are frozen in
+`tests/references/golden_c8_contact_cross_solver_ext.json` and its record, and
+`tests/references/test_c8_contact_cross_solver_ext_golden.py` holds this table
+and each statement below it to them. Meep 1.35.0 reproduces the 1.34.0
+amplitudes of the first table within 1e-14.
+
+| Polarization, grid phase | Quantity | Wavebit | Meep, `eps_averaging` on | Meep, `eps_averaging` off | FDTDX |
+| --- | --- | --- | --- | --- | --- |
+| p, .125 | abs(r - reference) after 120 periods (.9 / 1 / 1.1) | 1.5e-3 / 1.4e-3 / 1.1e-3 | 1.5e-3 / 1.6e-3 / 2.6e-3 | 2.6e-2 / 2.6e-2 / 2.6e-2 | - |
+| p, .125 | abs(t - reference) after 120 periods (.9 / 1 / 1.1) | 2.0e-3 / 1.5e-3 / 1.1e-3 | 3.5e-3 / 3.0e-3 / 2.5e-3 | 1.6e-3 / 1.0e-3 / 8.6e-4 | - |
+| p, .125 | Largest change from 60 to 120 periods, r / t | 4.6e-8 / 5.7e-8 | 2.5e-7 / 2.5e-7 | 2.4e-7 / 2.5e-7 | - |
+| s, .375 | abs(r - reference) after 120 periods (.9 / 1 / 1.1) | 3.2e-4 / 1.6e-4 / 9.5e-5 | 2.5e-4 / 8.3e-4 / 1.2e-3 | 7.6e-3 / 7.4e-3 / 7.1e-3 | - |
+| s, .375 | abs(t - reference) after 120 periods (.9 / 1 / 1.1) | 1.8e-3 / 1.3e-3 / 8.5e-4 | 1.6e-3 / 1.1e-3 / 8.7e-4 | 1.7e-3 / 1.1e-3 / 8.2e-4 | - |
+| s, .375 | Largest change from 60 to 120 periods, r / t | 3.9e-8 / 1.1e-8 | 2.2e-5 / 1.0e-5 | 2.2e-5 / 1.0e-5 | - |
+| s, .125 | abs(r - reference) after 120 periods (.9 / 1 / 1.1) | 1.6e-3 / 1.4e-3 / 1.2e-3 | 2.2e-3 / 2.2e-3 / 2.8e-3 | 2.2e-2 / 2.2e-2 / 2.1e-2 | - |
+| s, .125 | abs(t - reference) after 120 periods (.9 / 1 / 1.1) | 2.1e-3 / 1.5e-3 / 1.1e-3 | 4.7e-3 / 4.3e-3 / 3.8e-3 | 1.7e-3 / 1.1e-3 / 8.2e-4 | - |
+| s, .125 | Largest change from 60 to 120 periods, r / t | 3.9e-8 / 1.1e-8 | 2.2e-5 / 1.0e-5 | 2.2e-5 / 1.0e-5 | - |
+| s, interfaces on grid nodes | abs(r - reference) after 120 periods (.9 / 1 / 1.1) | - | - | - | 3.0e-2 / 2.9e-2 / 2.8e-2 |
+| s, interfaces on grid nodes | abs(t - reference) after 120 periods (.9 / 1 / 1.1) | - | - | - | 1.7e-3 / 1.1e-3 / 8.1e-4 |
+| s, interfaces on grid nodes | Largest change from 60 to 120 periods, r / t | - | - | - | 1.0e-5 / 4.4e-6 |
+
+What the wider comparison shows:
+
+- **Wavebit's small reflection error belongs to grid phase .375.** At phase
+  .125 its reflection error is 1.1e-3 to 1.6e-3 on both polarizations, 5 to 13
+  times its phase .375 error. There smoothed Meep's error is 0.98 to 2.4 times
+  Wavebit's: the two are of one size. This is consistent with the follow-up
+  above: at phase .375 the leading h² term nearly cancels, and at phase .125
+  the error is a plain h² term (reflection order 1.997–2.002).
+- **On s at phase .375** smoothed Meep's reflection error is the smaller one
+  at wavelength .9; at 1 and 1.1 Wavebit's is 5 and 13 times smaller.
+- **Staircases.** Unsmoothed Meep's reflection error is at least 14 times
+  Wavebit's in every case, and FDTDX's on s at least 18 times.
+- **Transmission.** The staircases' errors are 0.70 to 0.96 times Wavebit's.
+  Smoothed Meep's is within 15 % of Wavebit's on s at phase .375 and is 1.7 to
+  3.5 times larger at phase .125.
+- **Late-time change.** Wavebit's change from 60 to 120 periods stays below
+  6e-8 in every case. On s the external tools change by 4e-6 to 2.2e-5, 39 to
+  90 times their p values, at either grid phase. The cause was not isolated;
+  both tools inject an electric current sheet where Wavebit launches a plane
+  wave.
+
+The statement that Wavebit's reflection error is the smallest therefore holds
+for the first table's case, not for every placement of the grid. That every
+smoothed or union treatment is an order of magnitude below a staircase holds in
+every case measured.
 
 These measurements were made by the maintainers and have not been independently
 reviewed. FDTDX 0.6.2 gave the same amplitudes as 0.6.3 within 4e-14.

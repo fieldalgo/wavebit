@@ -1,0 +1,232 @@
+{
+ "schema": "wavebit.reference-values/1",
+ "case": "golden_c8_contact_cross_solver_ext",
+ "physics": "fdtd",
+ "comparison": "different-discretization",
+ "role": "cross-solver comparison of the touching conductive-film (C8 contact) case on the other polarization and grid phase: evidence printed in fdtd-conductive-contact.md, not acceptance",
+ "references": [
+  {
+   "tool": "Meep",
+   "version": "1.35.0",
+   "build": "pymeep conda-forge nompi_py312h7a316d3_100 (no MPI), Python 3.12.16, NumPy 2.5.5",
+   "modified": {
+    "value": false,
+    "description": "the conda-forge build, unmodified"
+   },
+   "spdx": "GPL-2.0-or-later",
+   "source": "https://github.com/NanoComp/meep",
+   "install": {
+    "kind": "conda",
+    "command": "micromamba create -n meep -c conda-forge python=3.12 pymeep=1.35.0=nompi*"
+   },
+   "settings": "public API only, as for golden_c8_contact_cross_solver: axes (X, Y, Z) = (y, z, x), a 2-D cell with one periodic pixel along X, kz_2d=\"complex\" carrying the transverse wavenumber exactly; Courant 0.2/sqrt(3); Medium(epsilon, D_conductivity = sigma/epsilon); PML(0.3, R_asymptotic 1e-12) with the default profile; a CustomSource electric current sheet with the stated waveform, on Ez for p and on Ex (the out-of-plane direction of the wave) for s. Fields read with get_field_point at exact nodes of the driven component each step and transformed as dt sum E exp(+i omega t); add_dft_fields was not used. The grid phase is set by moving the cell along the propagation axis by phase/80. Run script sha256 c1c36124d82791f04e55b0107a4dedcfd3c112318ec566e70ff720ed93a7237d",
+   "discretization": "80 pixels per L0; the nodes of the driven component sit on the Wavebit E nodes, the film interfaces at grid phase 0.375 or 0.125 as the key says; subpixel averaging on except meep_unsmoothed_*",
+   "arrays": [
+    "meep_*__*"
+   ],
+   "execution": "separate-process",
+   "independence": {
+    "product_loaded_in_reference_process": false,
+    "reference_inputs_built_from_product_objects": false
+   }
+  },
+  {
+   "tool": "FDTDX",
+   "version": "0.6.3",
+   "build": "pip wheel, JAX 0.11.2 on the CPU with float64, NumPy 2.4.6, Python 3.12.3",
+   "modified": {
+    "value": false,
+    "description": "the released wheel, unmodified"
+   },
+   "spdx": "MIT",
+   "source": "https://github.com/ymahlau/fdtdx",
+   "install": {
+    "kind": "pip",
+    "command": "python -m pip install fdtdx==0.6.3 jax==0.11.2 jaxlib==0.11.2"
+   },
+   "settings": "public objects, as for golden_c8_contact_cross_solver with the dipole and the detector on Ey (s polarization): 1 x 1 x 245 cells; x Bloch boundary with the transverse wavenumber (a ghost-cell phase, so the transverse derivative is discrete: effective kx = (2/dx) sin(kx dx/2)), y periodic; courant_factor 0.2; UniformMaterialObject per voxel with electric_conductivity = eps0 c sigma/L0, L0 = 1 um; CPML 24 cells, sigma order 3 for 1e-12 at normal incidence, kappa 1; a PointDipoleSource electric current with the stated waveform; FieldDetector(exact_interpolation=False) raw field each step. Run script sha256 172c45fa3bf55f71d761a7d321a405cfd665346bbe98ec045324d3277e486c90. The p rerun with this script is bit-identical to the stored fdtdx values",
+   "discretization": "uniform Yee grid, 80 cells per L0, voxel staircase with the film interfaces on grid nodes (grid phase 0; no other phase can be represented)",
+   "arrays": [
+    "fdtdx_s__*"
+   ],
+   "execution": "separate-process",
+   "independence": {
+    "product_loaded_in_reference_process": false,
+    "reference_inputs_built_from_product_objects": false
+   }
+  },
+  {
+   "tool": "wavebit",
+   "version": "0.0.5",
+   "build": "source checkout at the product commit below, NumPy backend, complex128",
+   "modified": {
+    "value": false,
+    "description": "this repository"
+   },
+   "spdx": "Apache-2.0 AND MIT",
+   "source": "https://github.com/fieldalgo/wavebit",
+   "install": {
+    "kind": "source",
+    "command": "python -m pip install -e ."
+   },
+   "settings": "tests/fixtures/fdtd/conductive_contact.py measure(n=80, pol, fraction, periods=60 and 120) for (pol, fraction) = (\"p\", .125), (\"s\", .375), (\"s\", .125): the current PlaneWave launch (differentiated two-node current), Diffraction monitors, PML(cells=24, reflection=1e-12), Courant 0.2",
+   "discretization": "uniform Yee grid, 80 cells per L0, grid phase as the key says, the contact route's union memory",
+   "arrays": [
+    "wavebit_*__*"
+   ],
+   "execution": "separate-process",
+   "independence": {
+    "product_loaded_in_reference_process": true,
+    "reference_inputs_built_from_product_objects": true
+   }
+  }
+ ],
+ "generator": {
+  "path": "private research repository",
+  "sha256": "a57d1ff3ac1bdb8d3888c302dac0897cd502b3518b02f3f5c1560c236ca3102a",
+  "command": "python freeze_public_golden_ext.py golden_c8_contact_cross_solver_ext.json (assembles the scored Meep and FDTDX results and the runs of the product fixture)",
+  "product_commit": "37936208e2d4c13d1b47f0039c68ba88fdfb79a1",
+  "clean_tree": true
+ },
+ "generated_utc": "2026-11-29T05:10:00Z",
+ "environment": {
+  "python": "3.12.16 (Meep), 3.12.3 (FDTDX and Wavebit)",
+  "numpy": "2.5.5 (Meep and Wavebit), 2.4.6 (FDTDX)",
+  "os": "Linux x86_64, CPU only"
+ },
+ "cost": {
+  "max_rss_mb": {
+   "Meep": "up to 227",
+   "FDTDX": "up to 691",
+   "wavebit": "not recorded"
+  },
+  "wall_clock": "Meep under 10 s per run, FDTDX about 20 s, Wavebit 23 s (60 periods) and 44 s (120 periods), one process at a time on 4 CPUs"
+ },
+ "inputs": {
+  "case": "two touching conductive films in vacuum: eps 4 / sigma 8 on z in [-0.125, 0] above eps 2.25 / sigma 4 on [-0.25, -0.125], lengths in L0, eps*(omega) = eps + i sigma/omega with omega in c/L0; incidence along -z on a fixed transverse wavenumber kx = 2 pi sin(35 deg)/L0, p and s polarization",
+  "wavelengths_L0": [
+   0.9,
+   1.0,
+   1.1
+  ],
+  "cells_per_L0": 80,
+  "time_step": "0.2 dx / sqrt(3) (L0/c)",
+  "pulse": "Gaussian envelope times sine, centre frequency 1, df 0.1, start cutoff 1e-6",
+  "durations_periods": [
+   60,
+   120
+  ],
+  "absorber": "24 cells (0.3 L0) at both z ends, each tool's own profile designed for 1e-12",
+  "observables": "complex r_p = -E_x,reflected/E_x,incident and r_s = +E_y,reflected/E_y,incident at z = 0, and t = E(z = -0.25)/E_incident(z = 0) of the same component; the empty run of each case normalizes it",
+  "oracles": {
+   "p": {
+    "r_reference": [
+     [
+      0.2918613307049163,
+      0.08977845231925022
+     ],
+     [
+      0.2980203306619793,
+      0.10288540120957634
+     ],
+     [
+      0.29889674451955256,
+      0.10045016561067985
+     ]
+    ],
+    "t_reference": [
+     [
+      -0.6036151696967945,
+      0.14589309609773432
+     ],
+     [
+      -0.52385186349795,
+      0.3290963871212535
+     ],
+     [
+      -0.4198988760296201,
+      0.45172104448982087
+     ]
+    ]
+   },
+   "s": {
+    "r_reference": [
+     [
+      -0.3836250382730625,
+      -0.10162748754320894
+     ],
+     [
+      -0.43215906205108123,
+      -0.13115623213443625
+     ],
+     [
+      -0.49178752558994193,
+      -0.13720305499212837
+     ]
+    ],
+    "t_reference": [
+     [
+      -0.5730553101989048,
+      0.15862855757210464
+     ],
+     [
+      -0.46998797389066443,
+      0.33595866558966025
+     ],
+     [
+      -0.34021342061881876,
+      0.43655343769801414
+     ]
+    ]
+   },
+   "source": "fixed-kx characteristic matrix of the continuum stack, as tests/fixtures/fdtd/conductive_contact.py computes it; an independent transfer-matrix script reproduced both polarizations to 3e-16"
+  },
+  "keys": "tool_case__quantity with case = polarization and grid phase (p125, s375, s125; p375 only for the Meep rerun; fdtdx_s has its interfaces on grid nodes) and quantity r or t; each holds {\"60\": ..., \"120\": ...}, lists of [re, im] at the three wavelengths after that many periods. meep_* is eps_averaging on, meep_unsmoothed_* is eps_averaging off on the same grid, wavebit_* is the current PlaneWave launch"
+ },
+ "outcomes": {
+  "matched": "films, transverse wavenumber, polarization (p or s), wavelengths, cell size, time step (to 2e-19), pulse waveform, absorber thickness and design reflection, durations; ratios against each tool's own empty run; plane shifts by each tool's numerical vacuum wavenumber, no phase fitting",
+  "not_matched": "source mechanism (soft current sheets in Meep and FDTDX, Wavebit's plane-wave launch); absorber profiles; material interface treatment (Wavebit union memory, Meep subpixel averaging of epsilon but not of the loss, FDTDX voxel staircase); FDTDX grid phase and its discrete transverse derivative",
+  "reference_self_check": "Meep 1.35.0 reproduces the stored Meep 1.34.0 amplitudes of the p / 0.375 case within 4e-15 (meep_p375 against golden_c8_contact_cross_solver); the FDTDX p rerun with the extended script is bit-identical to the stored fdtdx values. The Wavebit p / 0.375 case was not rerun for this payload",
+  "failed_or_discarded": "nothing discarded",
+  "not_run": "FDTDX at grid phases other than 0 (not representable); the half-cell-shifted Meep grid on s; df 0.07 and the resolution ladders; no hard-source Wavebit values for these cases"
+ },
+ "payload": {
+  "file": "golden_c8_contact_cross_solver_ext.json",
+  "format": "json",
+  "file_sha256": "01c5ad4786d3dee693b2a4d6e3e900fa0fdc57e914ec4f1610c8d1b8a8358db5",
+  "arrays": [
+   "fdtdx_s__r",
+   "fdtdx_s__t",
+   "meep_p125__r",
+   "meep_p125__t",
+   "meep_p375__r",
+   "meep_p375__t",
+   "meep_s125__r",
+   "meep_s125__t",
+   "meep_s375__r",
+   "meep_s375__t",
+   "meep_unsmoothed_p125__r",
+   "meep_unsmoothed_p125__t",
+   "meep_unsmoothed_s125__r",
+   "meep_unsmoothed_s125__t",
+   "meep_unsmoothed_s375__r",
+   "meep_unsmoothed_s375__t",
+   "wavebit_p125__r",
+   "wavebit_p125__t",
+   "wavebit_s125__r",
+   "wavebit_s125__t",
+   "wavebit_s375__r",
+   "wavebit_s375__t"
+  ]
+ },
+ "values_sha256": null,
+ "content_sha256": "6b0e7ffaa1d0a9f1ee0d9bc719afdbab0d0563b0814dfb6e1fbd199252071195",
+ "consumers": [
+  "tests/references/test_c8_contact_cross_solver_ext_golden.py"
+ ],
+ "provenance_status": "complete",
+ "regeneration": [],
+ "not_recorded": {
+  "values_sha256": "a nested JSON payload has no values digest (tests/references/_reference_records.py)"
+ }
+}
