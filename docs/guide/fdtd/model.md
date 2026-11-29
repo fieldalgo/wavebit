@@ -412,6 +412,10 @@ The existing grazing admission rules remain in force. Their continuum attenuatio
 independent of the real stretch, but finite-grid reflection is not. For a stabilized face,
 the exact discrete return and its pure-stretch comparison both use the requested `kappa_max`.
 Passing these checks does not establish all-mode passivity or infinite-time stability.
+In one measured cell a slab mode just below a light line kept growing slowly with
+`kappa_max=8`, a deeper layer and doubled clearance, and stopped with
+`stabilizing_loss=.003`; see the
+[measurement](../../validation/fdtd/fdtd-planewave-acceptance.md#slow-growth-below-the-specular-light-line-2026-11-29).
 This option belongs to the general FDTD API; the separate `fdtd.native` API is unchanged.
 
 ### Acting on a grazing refusal
