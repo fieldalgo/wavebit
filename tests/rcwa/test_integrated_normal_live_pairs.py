@@ -91,7 +91,7 @@ SCENES = {
 }
 
 
-def fields(cell, shapes, grid, dtype, chunk=None):
+def fields(cell, shapes, grid, dtype, chunk=None, lattice_sum=False):
     transform = b.reduction_transform(cell)
     recs, loops, transform, plan = b.plan_layer(shapes, cell)
     verts = [b.shape_vertices(xp, s, cell) for s in shapes]
@@ -109,7 +109,7 @@ def fields(cell, shapes, grid, dtype, chunk=None):
     return np.stack(
         b.material_projector_fields(
             xp, grid, cell, dtype, segments, contrasts, plan, transform, chunk=chunk,
-            facing_contrasts=facing,
+            facing_contrasts=facing, lattice_sum=lattice_sum,
         )
     )
 
@@ -117,15 +117,18 @@ def fields(cell, shapes, grid, dtype, chunk=None):
 @pytest.mark.parametrize("scene", sorted(SCENES))
 @pytest.mark.parametrize("grid", [(32, 32), (30, 41)])
 @pytest.mark.parametrize("dtype", [np.float64, np.float32])
-def test_live_pair_fields_are_the_dense_fields(monkeypatch, scene, grid, dtype):
+@pytest.mark.parametrize("lattice_sum", [False, True])
+def test_live_pair_fields_are_the_dense_fields(monkeypatch, scene, grid, dtype, lattice_sum):
     cell, shapes = SCENES[scene]
-    got = fields(cell, shapes(cell), grid, dtype)
+    got = fields(cell, shapes(cell), grid, dtype, lattice_sum=lattice_sum)
     with monkeypatch.context() as patch:
         dense_tree(patch)
         dense_pairs(patch)
-        want = fields(cell, shapes(cell), grid, dtype)
+        want = fields(cell, shapes(cell), grid, dtype, lattice_sum=lattice_sum)
         # The dense rows do not depend on the run length either.
-        np.testing.assert_array_equal(fields(cell, shapes(cell), grid, dtype, chunk=7), want)
+        np.testing.assert_array_equal(
+            fields(cell, shapes(cell), grid, dtype, chunk=7, lattice_sum=lattice_sum), want
+        )
     np.testing.assert_array_equal(got, want)
     # The scene reaches the branches the live path splits apart.
     assert np.isfinite(got).all()

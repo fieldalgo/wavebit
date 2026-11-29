@@ -556,7 +556,7 @@ def _scanned_normals(xp, body, pts, npix, chunk, width=2):
     pad = n_chunks * chunk - npix
     if pad:
         pts = xp.concat([pts, xp.repeat(pts[-1:], pad, axis=0)], axis=0)
-    stacked = xp.reshape(pts, (n_chunks, chunk, 2))
+    stacked = xp.reshape(pts, (n_chunks, chunk, pts.shape[1]))
 
     _, out = jax.lax.scan(lambda carry, p: (carry, jax.checkpoint(body)(p)), None, stacked)
     return xp.reshape(out, (n_chunks * chunk, width))[:npix]
@@ -1024,7 +1024,8 @@ def _continued_in_pair_near(a, e, l2, valid, tol2):
 
 def material_projector_fields(xp, grid_shape, lattice, dtype, segment_data, contrasts,
                                interface_plan, transform=None, chunk=None,
-                               candidate_fields=None, average=True, facing_contrasts=None):
+                               candidate_fields=None, average=True, facing_contrasts=None,
+                               lattice_sum=False):
     """Positive normal-dyad boundary integral for scalar painted layers.
 
     Straight subdivision leaves the integral unchanged; a vanishing interval carries
@@ -1040,13 +1041,18 @@ def material_projector_fields(xp, grid_shape, lattice, dtype, segment_data, cont
     blends the two intervals of each planned facing pair toward the one their sliver's
     closing leaves, so contact is continuous. Without it the pair keeps its own weights.
     The nearest extension ignores it.
+
+    ``lattice_sum`` weighs every periodic image by ``1/r**4`` instead of the compact kernel,
+    whose radius is a length of the cell: the same field in whichever cell the structure is
+    written (:mod:`.integrated_normal`). The nearest extension ignores it too.
     """
     if not average or candidate_fields:
         return _nearest_projector_fields(xp, grid_shape, lattice, dtype, segment_data, contrasts,
                                          interface_plan, transform, chunk, candidate_fields)
     from .integrated_normal import projector_fields
     return projector_fields(xp, grid_shape, lattice, dtype, segment_data, contrasts,
-                            interface_plan, transform, chunk, facing_contrasts)
+                            interface_plan, transform, chunk, facing_contrasts,
+                            lattice_sum=lattice_sum)
 
 
 def _chunked(xp, evaluate, pts, chunk, width, *live):
@@ -1253,7 +1259,7 @@ def _nearest_projector_fields(xp, grid_shape, lattice, dtype, segment_data, cont
 def normal_projector_coeffs(xp, loops, grid_shape, lattice, half_width_u, half_width_v,
                             dtype, cdtype, transform=None, segment_data=None, images=None,
                             image_groups=None, anchor=None, contrasts=None, interface_plan=None,
-                            facing_contrasts=None):
+                            facing_contrasts=None, lattice_sum=False):
     """Coefficient grids of ``n_u**2``, ``n_u*n_v``, ``n_v**2``, built with the layer CENTRED.
 
     The resolved route supplies the area centroid of the unwrapped painted
@@ -1298,7 +1304,8 @@ def normal_projector_coeffs(xp, loops, grid_shape, lattice, half_width_u, half_w
     if contrasts is not None and segment_data is not None:
         fields = material_projector_fields(xp, grid_shape, lattice, dtype, segment_data,
                                             contrasts, interface_plan, transform,
-                                            facing_contrasts=facing_contrasts)
+                                            facing_contrasts=facing_contrasts,
+                                            lattice_sum=lattice_sum)
     else:
         normal_x, normal_y = distance_gradient_normal_field(xp, built, grid_shape, lattice, dtype,
                                                             transform=transform,
@@ -1313,7 +1320,7 @@ def normal_projector_coeffs(xp, loops, grid_shape, lattice, half_width_u, half_w
 
 def conv_mats(xp, regions, background, half_width_u, half_width_v, lattice, shape_nvf_grid_size,
               dtype, cdtype, transform=None, interface_plan=None, projector_coeffs=None,
-              laurent=False):
+              laurent=False, lattice_sum=False):
     """``(epx, epy, epz_i, epxy, epyx)`` for one boundary-resolved layer.
 
     ``laurent=True`` stops once ``[[eps]]`` is known and returns Laurent's slots
@@ -1407,6 +1414,7 @@ def conv_mats(xp, regions, background, half_width_u, half_width_v, lattice, shap
         interface_plan=interface_plan,
         facing_contrasts=(facing_contrasts(xp, regions, background, interface_plan, dtype)
                           if getattr(interface_plan, 'facing', ()) else None),
+        lattice_sum=lattice_sum,
         anchor=(_paint_centroid(xp, segment_data, interface_plan, all_loops, lattice, transform)
                 if segment_data is not None else None))
     return nvf_from_coeffs(xp, eps_c, inv_c, *coeffs[:3], half_width_u, half_width_v,
@@ -1657,7 +1665,7 @@ def _what_moved(fresh_key, plan_key):
 def to_conv_mat_boundary_layer(xp, shapes, background, half_width_u, half_width_v, lattice,
                                dtype, shape_nvf_grid_size=256, n_poly=POLYGON_VERTICES, plan=None,
                                projector_coeffs=None, nvf_projector=None, projector_plan=None,
-                               laurent=False):
+                               laurent=False, lattice_sum=False):
     """The five convolution matrices for one layer whose shapes are *painted*.
 
     ``shapes`` is in painting order — a later shape covers an earlier one — which is what a
@@ -1672,6 +1680,10 @@ def to_conv_mat_boundary_layer(xp, shapes, background, half_width_u, half_width_
     ``laurent=True`` closes every product with the painted layer's own ``[[eps]]`` instead
     (:func:`~wavebit.rcwa._engine.parametric.laurent_from_coeffs`): the same polygons and the same
     transform, and no normal field, so no projector option may come with it.
+
+    ``lattice_sum=True`` builds the linear field from the measure that reads no length of the
+    cell (:mod:`.integrated_normal`). It selects nothing under ``laurent`` or with supplied or
+    circular projector coefficients, which build no such field.
     """
     if nvf_projector not in (None, 'linear', 'circular'):
         raise ValueError("projector must be 'linear' or 'circular'")
@@ -1707,4 +1719,4 @@ def to_conv_mat_boundary_layer(xp, shapes, background, half_width_u, half_width_
             real_dtype, dtype, projector_plan, shapes=shapes)
     return conv_mats(xp, regs, background, half_width_u, half_width_v, lattice, shape_nvf_grid_size,
                      real_dtype, dtype, transform=transform, interface_plan=interfaces,
-                     projector_coeffs=projector_coeffs, laurent=laurent)
+                     projector_coeffs=projector_coeffs, laurent=laurent, lattice_sum=lattice_sum)
