@@ -15,7 +15,22 @@ An inverse-distance pole recovers the exact normal on an interface. Evaluate all
 integrals in units of the support radius and multiply by the common nearest distance
 cubed; that common scale cancels when the dyads are normalised. A series avoids
 cancellation on extensions of a segment's supporting line.
+
+**The lattice sum** (``lattice_sum=True``). The support radius above is a length of the cell
+(half the reduced cell's longest diagonal), so one structure written in two cells has two
+fields. The lattice sum has no such length: each interval of every periodic image contributes
+    contrast**4 * integral 1 / |p-q|**4 ds,
+which is the limit of the measure above as its radius grows without bound, and a function of
+the structure alone. It is evaluated in two parts about a radius that no longer enters the
+answer. Inside it, ``1/r**4`` less its Taylor polynomial of order ``_WINDOW_ORDER`` in
+``r**2`` about the radius is integrated in closed form as before; the difference and that
+many of its derivatives vanish at the radius. What is left -- the polynomial inside and
+``1/r**4`` outside -- is bounded and as many times differentiable, so its sum over the lattice
+is a rapidly converging Fourier series over the reciprocal lattice, in which a straight
+interval's coefficient is closed form (:func:`_far_fields`).
 """
+
+import math
 
 from wavebit.rcwa._engine import boundary as b
 from wavebit._common.geometry.interfaces import facing_gap
@@ -23,9 +38,60 @@ from wavebit._common.geometry.interfaces import facing_gap
 
 _CANDIDATE_CAPACITY = 1024
 
+#: The lattice sum's near radius, as a fraction of half the reduced cell's longest diagonal.
+#: The answer does not depend on it; the cost does. The near part's work grows with its
+#: square and the number of reciprocal terms falls with it. At most one, since the planned
+#: images are those within the whole of that half diagonal.
+_NEAR_FRACTION = 0.25
+#: The order to which the near part's polynomial follows ``1/r**4`` at the radius. What is
+#: left for the series is that many times differentiable, and its transform falls as the
+#: order plus 2.5 in the exponent. With the reach below, the truncated series leaves a
+#: projector entry 2.3e-10 from its limit on the layer of
+#: ``studies/rcwa/normal_field_lattice_sum/series_truncation.py``; order three left 7.5e-7
+#: at this reach and 6.6e-6 at forty.
+_WINDOW_ORDER = 9
+#: Reciprocal terms kept: ``|k| * radius`` up to this. The transform has fallen by eleven
+#: decades there (:func:`_far_transform`). The series costs little beside the near part: a
+#: quarter of a second of fifteen for a 256-gon on the default grid.
+_SERIES_REACH = 60.0
+#: Entries per ``(reciprocal terms x intervals)`` temporary of :func:`_far_fields`.
+_SERIES_BLOCK = 2_000_000
+# The far kernel's transform, :func:`_far_transform`: Chebyshev coefficients written by
+# ``studies/rcwa/normal_field_lattice_sum/kernel_transform.py`` for this order and reach, and
+# checked against quadrature of the definition in
+# ``tests/rcwa/test_normal_field_lattice_sum.py``.
+_SERIES_SPLIT = 5.0
+_NEAR_SERIES = (
+    4.628740987565896, -30.508622739659835, -0.5685816851410085,
+    0.011055661153312841, -0.0002039639396914549, 3.185449983143165e-06,
+    -4.1592728453307165e-08, 4.5702924273365915e-10, -4.274318273060502e-12,
+    5.1191374371807215e-14, 2.2608177956003187e-15,
+)
+_FAR_SERIES = (
+    1.0426846190597254, -2.0179149466366173, 1.826632981416668,
+    -1.5421478205619954, 1.2075265687709988, -0.868713737143465,
+    0.5651386183123015, -0.3229211017619959, 0.15215961140769568,
+    -0.04845459803891371, -0.0024337426649656685, 0.01865912023047057,
+    -0.01701834972761704, 0.00967172343978379, -0.003251207929710141,
+    -0.00013503814428450346, 0.0009991131032551493, -0.0006667089965608261,
+    0.0001695884542837574, 7.669126572099091e-05, -9.331814614406345e-05,
+    3.3436470646818674e-05, 5.498748379139029e-06, -1.0365189031573872e-05,
+    3.0930057433571913e-06, 1.1035844898171872e-06, -1.056625298636626e-06,
+    1.3733293207708383e-07, 1.466285764159006e-07, -5.8088309613697366e-08,
+    -1.1956307501698778e-08, 1.2307004559817757e-08, -1.1071365853111053e-09,
+    -1.2471158628517609e-09, 2.2856182660901316e-10, 1.7383182089226005e-10,
+    -7.813059895013038e-11, 5.244695194353734e-12, 1.196890489499446e-13,
+    3.1487870886427164e-12, -2.2114032964927578e-12, 8.519715880016393e-13,
+    -3.7614407833585824e-13, 1.963891094979139e-13, -1.2741389007569783e-13,
+    2.4695919721952066e-14, -5.77933224869735e-14, 3.1140177185486747e-15,
+    -1.835850476609312e-15,
+)
 
-def _interval_mass(xp, p, a, e, l2, radius, threshold2, valid):
-    # Units of the compact-support radius. Integrate (1/r^2 - 1)^2 along each line.
+
+def _interval_mass(xp, p, a, e, l2, radius, threshold2, valid, lattice_sum=False):
+    # Units of the compact-support radius. Integrate (1/r^2 - 1)^2 along each line; for the
+    # lattice sum, 1/r^4 less its Taylor polynomial in r^2 about one, and return with the
+    # masses the scale they carry: the nearest distance cubed, zero on an interface.
     norm = xp.sqrt(l2)
     t = e / norm[:, None]
     v = (p[:, None, :] - a[None, :, :]) / radius
@@ -70,12 +136,191 @@ def _interval_mass(xp, p, a, e, l2, radius, threshold2, valid):
     w4large = (d / h) ** 3 * (angle + h * (hi / denom1 - lo / denom0)) / 2
     w2 = xp.where(small, w2small, w2large)
     w4 = xp.where(small, w4small, w4large)
-    mass = xp.maximum(w4 - 2 * w2 + d**3 * length, xp.zeros_like(w4))
+    if lattice_sum:
+        mass = xp.maximum(w4 - d**3 * _window_moment(lo, hi, length, h2), xp.zeros_like(w4))
+    else:
+        mass = xp.maximum(w4 - 2 * w2 + d**3 * length, xp.zeros_like(w4))
     # The singular limit only retains the interfaces through the sample.
     mass = xp.where(
         on[:, None], pole * xp.astype(d2 <= threshold2 / radius**2, p.dtype), mass
     )
-    return xp.where(live, mass, 0.0)
+    mass = xp.where(live, mass, 0.0)
+    if lattice_sum:
+        return mass, xp.where(on, 0.0, d[:, 0] ** 3)
+    return mass
+
+
+def _window_moment(lo, hi, length, h2):
+    """The integral over ``lo <= s <= hi`` of the polynomial the lattice sum's near part takes
+    from ``1/r**4``: ``sum_{j=0}^{m} (j + 1) v**j`` with ``v = 1 - h2 - s**2`` and ``m =
+    _WINDOW_ORDER``.
+
+    That is ``1/u**2`` to order ``m`` about ``u = 1`` in ``u = h2 + s**2``, so what the near
+    part keeps, ``v**(m + 1) * (1 + (m + 1) u) / u**2``, vanishes with ``m`` derivatives at
+    the radius and is never negative inside. With ``J_j`` the integral of ``v**j``, one
+    integration by parts gives ``(2 j + 1) J_j = [s v**j] + 2 j (1 - h2) J_{j-1}``: every term
+    of the sum is positive, so nothing cancels. Plain arithmetic on arrays, shared by the
+    dense and the live-pair evaluation so that they stay equal to the bit; ``1 - h2`` is held
+    at zero for a pair outside the radius, whose mass is discarded and must stay finite.
+    """
+    c = 1 - h2
+    c = (c + abs(c)) / 2
+    v_lo, v_hi = c - lo * lo, c - hi * hi
+    edge_lo, edge_hi = lo, hi
+    moment = length
+    total = moment
+    for j in range(1, _WINDOW_ORDER + 1):
+        edge_lo, edge_hi = edge_lo * v_lo, edge_hi * v_hi
+        moment = (edge_hi - edge_lo + (2 * j) * (c * moment)) / (2 * j + 1)
+        total = total + (j + 1) * moment
+    return total
+
+
+def _cell_share(xp, basis, a, e, live, members):
+    """One cell's worth of each listed interval: ``(lead, share)``.
+
+    ``a, e, live`` are imaged copies and ``members`` names, copy by copy, the interval each is
+    a copy of (a static sequence). The lattice sum's far part wants every physical interval of
+    one cell exactly once, and the copies do not say which one that is: an interval the
+    clipper handed over twice is live in one of its two listings, and which one differs from
+    image to image (:func:`~wavebit.rcwa._engine.boundary._continued_endpoints` keeps the
+    earlier of the two wherever they meet). So each live copy is weighed by a window of its
+    midpoint that adds to one over the lattice -- a tent over ``[-1/2, 3/2]`` in each
+    fractional coordinate of the reduced cell -- and an interval's ``share`` is the sum over
+    its copies: one, or for a twice-listed interval two shares that add to one. Every copy
+    the window can reach lies within half a cell of the cell, which the planned images hold.
+    ``lead`` is the position of each interval's first copy, in the order the shares are in.
+    """
+    mid_x, mid_y = a[:, 0] + e[:, 0] / 2, a[:, 1] + e[:, 1] / 2
+    det = basis[0, 0] * basis[1, 1] - basis[0, 1] * basis[1, 0]
+    u = (basis[1, 1] * mid_x - basis[0, 1] * mid_y) / det
+    v = (basis[0, 0] * mid_y - basis[1, 0] * mid_x) / det
+    tent = xp.clip(1 - xp.abs(u - 0.5), 0.0, 1.0) * xp.clip(1 - xp.abs(v - 0.5), 0.0, 1.0)
+    held = xp.where(live, tent, xp.zeros_like(tent))
+    positions = {}
+    for position, member in enumerate(members):
+        positions.setdefault(member, []).append(position)
+    width = max(len(found) for found in positions.values())
+    table = [found + [len(members)] * (width - len(found)) for found in positions.values()]
+    padded = xp.concat([held, xp.zeros_like(held[:1])], axis=0)
+    share = xp.sum(padded[xp.asarray(table, dtype=xp.int64)], axis=1)
+    return [found[0] for found in positions.values()], share
+
+
+def _chebyshev(xp, t, coefficients):
+    """A Chebyshev series at ``t`` in [-1, 1], by Clenshaw's recurrence."""
+    b1, b2 = xp.zeros_like(t), xp.zeros_like(t)
+    for c in coefficients[:0:-1]:
+        b1, b2 = 2 * t * b1 - b2 + c, b1
+    return t * b1 - b2 + coefficients[0]
+
+
+def _far_transform(xp, x):
+    """``g(x)``: the far kernel's Fourier transform at ``|k| = x / radius``, times ``radius**2``.
+
+    The far kernel is what the near part leaves of ``1/r**4``: ``Q(u) = sum_{j=0}^{m}
+    (j + 1) (1 - u)**j`` with ``u = (r / radius)**2`` and ``m = _WINDOW_ORDER`` inside the
+    radius, and ``1/r**4`` outside. Its transform over the plane is
+
+        g(x) = 2 pi * (integral_0^1 Q(t**2) J0(x t) t dt + integral_1^inf J0(x t) / t**3 dt),
+
+    ``g(0) = (m + 2) pi``, falling as ``x**-(m + 2.5)``. It is ``pi/2 * x**2 * log(x/2)`` plus
+    an entire function of ``x**2``, which is how it is stored up to ``_SERIES_SPLIT``; beyond
+    that it is stored itself, up to ``_SERIES_REACH``, and is zero from there on.
+    """
+    near = xp.minimum(x, xp.full_like(x, _SERIES_SPLIT))
+    u = near * near
+    safe = xp.where(near > 0, near, xp.ones_like(near))
+    low = _chebyshev(xp, 2 * u / _SERIES_SPLIT**2 - 1, _NEAR_SERIES) + (math.pi / 2) * u * xp.log(safe / 2)
+    far = xp.clip(x, _SERIES_SPLIT, _SERIES_REACH)
+    high = _chebyshev(
+        xp, (2 * far - _SERIES_REACH - _SERIES_SPLIT) / (_SERIES_REACH - _SERIES_SPLIT), _FAR_SERIES
+    )
+    return xp.where(x <= _SERIES_SPLIT, low, xp.where(x <= _SERIES_REACH, high, xp.zeros_like(x)))
+
+
+def _far_fields(xp, grid, lattice, transform, dtype, radius, a, e, l2, weight, nx, ny):
+    """The far part of the lattice sum at every sample, times ``radius**3``: ``(samples, 4)``,
+    the weight and its ``xx``, ``xy`` and ``yy`` dyad sums.
+
+    ``a, e, l2, weight, nx, ny`` list each physical interval of one cell once; ``weight`` is
+    its ``contrast**4``, zero where it does not count and signed for a facing correction.
+    With ``G`` the far kernel (:func:`_far_transform`) and ``k`` over the reciprocal lattice,
+
+        sum_images integral G(|p - q|) ds  =  (1/|cell|) sum_k G^(k) S(k) exp(i k.p),
+        S(k) = integral exp(-i k.q) ds = L exp(-i k.mid) sinc(k.e / 2)
+
+    for a straight interval of length ``L``, midpoint ``mid`` and vector ``e``. The samples are
+    ``(i + 1/2)/Nx a1 + (j + 1/2)/Ny a2`` on the basis as the caller spelled it
+    (:func:`wavebit.lattice.sample_grid`); folding them by lattice vectors does not change
+    ``exp(i k.p)``, and there ``k.p`` is ``2 pi`` times a rational number, so the phases are
+    exact constants and the series is two matrix products.
+
+    The orders are a fixed rectangle that holds every ``k`` with ``|k| * radius <=
+    _SERIES_REACH`` on any cell with this reduction: ``k.a1 = 2 pi m1`` bounds ``|m1|`` by
+    ``|k| |a1| / 2 pi``, ``a1`` is an integer combination of the reduced vectors, and the
+    radius is at least ``_NEAR_FRACTION / 2`` of the longer of those.
+    """
+    import numpy as np
+    from wavebit.lattice import reduction_transform
+
+    rows, columns = grid
+    a1x, a2x = (xp.asarray(lattice[0][j], dtype=dtype) for j in range(2))
+    a1y, a2y = (xp.asarray(lattice[1][j], dtype=dtype) for j in range(2))
+    det = a1x * a2y - a2x * a1y
+    (t00, t01), (t10, t11) = reduction_transform(lattice) if transform is None else transform
+    reach = _SERIES_REACH / (math.pi * _NEAR_FRACTION)
+    k1 = int(math.ceil(reach * (abs(t11) + abs(t10))))
+    k2 = int(math.ceil(reach * (abs(t01) + abs(t00))))
+    order1 = np.arange(-k1, k1 + 1)
+    order2 = np.arange(-k2, k2 + 1)
+    m1 = xp.asarray(np.tile(order1, len(order2)), dtype=dtype)
+    m2 = xp.asarray(np.repeat(order2, len(order1)), dtype=dtype)
+    two_pi = 2 * math.pi
+    kx = two_pi * (m1 * a2y - m2 * a1y) / det
+    ky = two_pi * (m2 * a1x - m1 * a2x) / det
+    # The zero order's square root has no slope to give a traced cell.
+    k2 = kx * kx + ky * ky
+    positive = k2 > 0
+    modulus = xp.where(positive, xp.sqrt(xp.where(positive, k2, xp.ones_like(k2))), xp.zeros_like(k2))
+    gain = _far_transform(xp, modulus * radius) * radius / xp.abs(det)
+
+    length = xp.sqrt(l2)
+    measure = weight * length
+    parts = xp.stack([measure, measure * nx * nx, measure * nx * ny, measure * ny * ny], axis=-1)
+    # The folded starts can come in a wider type than the solve's; the midpoints are taken
+    # in it and the series in the solve's.
+    mid_x = xp.astype(a[:, 0] + e[:, 0] / 2, dtype)
+    mid_y = xp.astype(a[:, 1] + e[:, 1] / 2, dtype)
+    real, imaginary = [], []
+    step = max(1, _SERIES_BLOCK // max(1, int(a.shape[0])))
+    for start in range(0, int(m1.shape[0]), step):
+        bx, by = kx[start:start + step, None], ky[start:start + step, None]
+        phase = bx * mid_x[None, :] + by * mid_y[None, :]
+        z = (bx * e[None, :, 0] + by * e[None, :, 1]) / 2
+        tiny = xp.abs(z) < 1e-3
+        z_safe = xp.where(tiny, xp.ones_like(z), z)
+        sinc = xp.where(tiny, 1 - z * z / 6, xp.sin(z_safe) / z_safe)
+        real.append(xp.matmul(sinc * xp.cos(phase), parts))
+        imaginary.append(-xp.matmul(sinc * xp.sin(phase), parts))
+    shape = (len(order2), len(order1), 4)
+    real = xp.permute_dims(xp.reshape(gain[:, None] * xp.concat(real, axis=0), shape), (2, 0, 1))
+    imaginary = xp.permute_dims(
+        xp.reshape(gain[:, None] * xp.concat(imaginary, axis=0), shape), (2, 0, 1)
+    )
+
+    def phases(orders, count):
+        # 2 pi m (i + 1/2) / count, reduced exactly before the cosine.
+        turns = (orders[None, :] * (2 * np.arange(count)[:, None] + 1)) % (2 * count)
+        angle = math.pi * turns / count
+        return xp.asarray(np.cos(angle), dtype=dtype), xp.asarray(np.sin(angle), dtype=dtype)
+
+    cos1, sin1 = phases(order1, columns)
+    cos2, sin2 = phases(order2, rows)
+    along_c = xp.matmul(real, cos1.T) - xp.matmul(imaginary, sin1.T)
+    along_s = xp.matmul(real, sin1.T) + xp.matmul(imaginary, cos1.T)
+    fields = xp.matmul(cos2, along_c) - xp.matmul(sin2, along_s)
+    return xp.reshape(xp.permute_dims(fields, (1, 2, 0)), (rows * columns, 4))
 
 
 def _smootherstep(xp, x):
@@ -142,7 +387,10 @@ def projector_fields(
     transform=None,
     chunk=None,
     facing_contrasts=None,
+    lattice_sum=False,
 ):
+    """The three projector fields on ``grid``. ``lattice_sum`` selects the measure with no
+    length of the cell in it (module docstring); otherwise the compact one."""
     A, E, L2, _active = segment_data
     ids = [i for g in plan.groups for i in g]
     if not ids:
@@ -181,10 +429,13 @@ def projector_fields(
             xp.sum((basis[:, 0] - basis[:, 1]) ** 2),
         )
     )
+    if lattice_sum:
+        radius = _NEAR_FRACTION * radius
     pts = b._folded_sample_points(xp, grid, lattice, dtype, transform)
     threshold2 = b._on_interface_threshold2(xp, lattice, dtype)
 
     extra = None
+    side_of_copy = None
     if plan.facing and facing_contrasts is not None:
         base_A, base_E, base_L2, _ = segment_data
         gap = facing_gap(xp, b.reduced_basis(lattice, transform), dtype)
@@ -199,6 +450,7 @@ def projector_fields(
                 if piece == parent:
                     copies.append(position)
                     sides.append(side)
+        side_of_copy = list(sides)
         copies = xp.asarray(copies, dtype=xp.int64)
         sides = xp.asarray(sides, dtype=xp.int64)
         lo, hi = lows[sides], highs[sides]
@@ -219,14 +471,55 @@ def projector_fields(
             ny[copies],
         )
 
+    far = None
+    if lattice_sum:
+        # Each physical interval of one cell once, with the share of it the live copies hold.
+        lead, share = _cell_share(xp, basis, A, E, valid, ids)
+        once = xp.asarray(lead, dtype=xp.int64)
+        far_a, far_e, far_l2, far_nx, far_ny = A[once], E[once], L2[once], nx[once], ny[once]
+        far_weight = contrast[once] * xp.astype(share, contrast.dtype)
+        if extra is not None and side_of_copy:
+            lead, share = _cell_share(xp, basis, extra[0], extra[1], extra[3], side_of_copy)
+            once = xp.asarray(lead, dtype=xp.int64)
+            far_a = xp.concat([far_a, extra[0][once]], axis=0)
+            far_e = xp.concat([far_e, extra[1][once]], axis=0)
+            far_l2 = xp.concat([far_l2, extra[2][once]], axis=0)
+            far_nx = xp.concat([far_nx, extra[5][once]], axis=0)
+            far_ny = xp.concat([far_ny, extra[6][once]], axis=0)
+            far_weight = xp.concat(
+                [far_weight, extra[4][once] * xp.astype(share, contrast.dtype)], axis=0
+            )
+        far = _far_fields(
+            xp, grid, lattice, transform, dtype, radius,
+            far_a, far_e, far_l2, far_weight, far_nx, far_ny,
+        )
+        # The far sums ride with their sample through every chunking below.
+        pts = xp.concat([pts, far], axis=1)
+
+    def normalised(total, xx, xy, yy):
+        nonempty = total > 0
+        total = xp.where(nonempty, total, 1.0)
+        return xp.stack(
+            [
+                xp.where(nonempty, xx / total, 1.0),
+                xy / total,
+                yy / total,
+            ],
+            axis=-1,
+        )
+
     def integrate_block(p, a, e, l2, live, weight, normal_x, normal_y, indices=None):
         count = a.shape[0]
+        if lattice_sum:
+            p, tail = p[:, :2], p[:, 2:]
         if extra is not None:
             a = xp.concat([a, extra[0]], axis=0)
             e = xp.concat([e, extra[1]], axis=0)
             l2 = xp.concat([l2, extra[2]], axis=0)
             live = xp.concat([live, extra[3]], axis=0)
-        mass = _interval_mass(xp, p, a, e, l2, radius, threshold2, live)
+        mass = _interval_mass(xp, p, a, e, l2, radius, threshold2, live, lattice_sum)
+        if lattice_sum:
+            mass, scale = mass
         if extra is not None:
             # Elementwise but for the minimum distance, which a sub-interval of a live
             # interval never lowers: the parents' masses are those computed without it.
@@ -247,16 +540,12 @@ def projector_fields(
             xx = xx + xp.sum(sub_mass * extra[5] ** 2, axis=1)
             xy = xy + xp.sum(sub_mass * extra[5] * extra[6], axis=1)
             yy = yy + xp.sum(sub_mass * extra[6] ** 2, axis=1)
-        nonempty = total > 0
-        total = xp.where(nonempty, total, 1.0)
-        return xp.stack(
-            [
-                xp.where(nonempty, xx / total, 1.0),
-                xy / total,
-                yy / total,
-            ],
-            axis=-1,
-        )
+        if lattice_sum:
+            total = total + scale * tail[:, 0]
+            xx = xx + scale * tail[:, 1]
+            xy = xy + scale * tail[:, 2]
+            yy = yy + scale * tail[:, 3]
+        return normalised(total, xx, xy, yy)
 
     def integrate(p, a, e, l2, live, weight, normal_x, normal_y, indices=None):
         if "jax" in xp.__name__:
@@ -286,7 +575,8 @@ def projector_fields(
         # A box farther than the support radius contributes exactly zero, including
         # its first derivative. This is an exact sparse evaluation, not a length
         # cutoff. The conservative box test can retain extra intervals harmlessly.
-        gap = xp.maximum(lower - xp.max(p, axis=0), xp.min(p, axis=0) - upper)
+        place = p[:, :2] if lattice_sum else p
+        gap = xp.maximum(lower - xp.max(place, axis=0), xp.min(place, axis=0) - upper)
         gap = xp.maximum(gap, xp.zeros_like(gap))
         # Candidate locations depend on geometry only. Including spectral
         # contrast here batches the predicate even for a shared geometry, so
@@ -319,6 +609,10 @@ def projector_fields(
         if "numpy" in xp.__name__ and "jax" not in xp.__name__:
             index = xp.nonzero(keep)[0]
             if not len(index) and extra is None:
+                if lattice_sum:
+                    # Nothing within the radius: the far part alone, at the unit scale a
+                    # sample with no live interval carries.
+                    return normalised(p[:, 2], p[:, 3], p[:, 4], p[:, 5])
                 return xp.stack(
                     [
                         xp.ones_like(p[:, 0]),
@@ -347,8 +641,8 @@ def projector_fields(
         and (extra is None or _tree_matches_numpy(extra[0].shape[0], pts.dtype))
     ):
         result = _sparse_fields(
-            pts, grid, A, E, L2, valid, contrast, nx, ny, radius, threshold2,
-            chunk or 256, extra,
+            pts[:, :2], grid, A, E, L2, valid, contrast, nx, ny, radius, threshold2,
+            chunk or 256, extra, far,
         )
     else:
         result = b._chunked(xp, evaluate, pts, chunk or 256, 3, A, E, contrasts)
@@ -506,8 +800,9 @@ def _kept(p, lower, upper, valid, radius):
     return np.nonzero(valid & (np.sum(gap**2, axis=1) <= radius**2))[0]
 
 
-def _live_mass(p, a, e, l2, radius, threshold2, valid, padded):
-    """:func:`_interval_mass` on its live pairs only: ``(rows, columns, mass)``.
+def _live_mass(p, a, e, l2, radius, threshold2, valid, padded, lattice_sum=False):
+    """:func:`_interval_mass` on its live pairs only: ``(rows, columns, mass)``, and for the
+    lattice sum each row's scale as well.
 
     Every expression is :func:`_interval_mass`'s, on the same operands, element by element;
     a branch it discards with ``where`` is evaluated only where it is kept, except that the
@@ -555,7 +850,10 @@ def _live_mass(p, a, e, l2, radius, threshold2, valid, padded):
         minimum[rows[starts]] = np.minimum.reduceat(d2, starts)
     number = np.bincount(rows, minlength=count)
     above = np.nonzero(minimum > 1.0)[0]
-    if len(above):
+    if lattice_sum:
+        # A row with no live pair keeps the unit scale: its far part is still its field.
+        minimum[above] = 1.0
+    elif len(above):
         minimum[above[padded(above, number[above])]] = 1.0
     on = minimum <= threshold2 / radius**2
     d = np.sqrt(np.where(on, 1.0, minimum))
@@ -568,13 +866,15 @@ def _live_mass(p, a, e, l2, radius, threshold2, valid, padded):
         mass[pinned] = pole * (d2[pinned] <= threshold2 / radius**2).astype(p.dtype)
         free = ~pinned
         mass[free] = _free_mass(lo[free], hi[free], length[free], h2[free],
-                                d[rows[free]], d3[rows[free]])
+                                d[rows[free]], d3[rows[free]], lattice_sum)
     else:
-        mass = _free_mass(lo, hi, length, h2, d[rows], d3[rows])
+        mass = _free_mass(lo, hi, length, h2, d[rows], d3[rows], lattice_sum)
+    if lattice_sum:
+        return rows, columns, mass, np.where(on, 0.0, d3)
     return rows, columns, mass
 
 
-def _free_mass(lo, hi, length, h2, d, d3):
+def _free_mass(lo, hi, length, h2, d, d3, lattice_sum=False):
     import numpy as np
     D = h2 + lo * hi
     small = (D > 0) & (h2 * length**2 < 0.01 * D**2)
@@ -600,11 +900,13 @@ def _free_mass(lo, hi, length, h2, d, d3):
         denom1 = h * h + hh * hh
         w2[s] = ld3 * angle / h
         w4[s] = (dl / h) ** 3 * (angle + h * (hh / denom1 - lg / denom0)) / 2
+    if lattice_sum:
+        return np.maximum(w4 - d3 * _window_moment(lo, hi, length, h2), 0)
     return np.maximum(w4 - 2 * w2 + d3 * length, 0)
 
 
 def _sparse_fields(pts, grid, A, E, L2, valid, contrast, nx, ny, radius, threshold2, chunk,
-                   extra=None):
+                   extra=None, far=None):
     """The NumPy fields of :func:`projector_fields`, bit for bit, from live pairs only.
 
     Samples are taken in square tiles, whose boxes keep fewer intervals than the dense
@@ -614,7 +916,11 @@ def _sparse_fields(pts, grid, A, E, L2, valid, contrast, nx, ny, radius, thresho
 
     ``extra`` is :func:`projector_fields`' facing sub-intervals. The dense evaluation appends
     all of them to every run's kept intervals, so they share each row's minimum, and sums
-    their signed masses in a second reduction of their own width; so does this."""
+    their signed masses in a second reduction of their own width; so does this.
+
+    ``far`` is the lattice sum's far part per sample (:func:`_far_fields`) and selects that
+    measure; each row's sums take it at the row's scale, after the reductions, as the dense
+    evaluation adds it."""
     import numpy as np
     plan = _pairwise_plan(len(A))
     lower, upper = np.minimum(A, A + E), np.maximum(A, A + E)
@@ -651,8 +957,9 @@ def _sparse_fields(pts, grid, A, E, L2, valid, contrast, nx, ny, radius, thresho
                 e = np.concatenate([e, sub_E], axis=0)
                 l2 = np.concatenate([l2, sub_L2], axis=0)
                 live = np.concatenate([live, sub_live], axis=0)
-            rows, columns, mass = _live_mass(p, a, e, l2, radius, threshold2, live,
-                                             padded_for(sel))
+            found = _live_mass(p, a, e, l2, radius, threshold2, live, padded_for(sel),
+                               far is not None)
+            rows, columns, mass = found[:3]
             if appended:
                 parent = columns < len(index)
                 sub_rows, sub_columns = rows[~parent], columns[~parent] - len(index)
@@ -675,6 +982,8 @@ def _sparse_fields(pts, grid, A, E, L2, valid, contrast, nx, ny, radius, thresho
                 terms[2] *= sub_ny[sub_columns]
                 np.multiply(sub_mass, sub_ny2[sub_columns], out=terms[3])
                 sums = sums + _tree_sum(sub_rows, sub_columns, terms, len(sel), sub_plan)
+            if far is not None:
+                sums = sums + found[3][None, :] * far[sel].T
             total = sums[0]
             nonempty = total > 0
             total = np.where(nonempty, total, 1.0)
