@@ -205,19 +205,27 @@ fields for the same structure, and under the default that shows twice:
 
 `rcwa.Numerics(shape_normal_method='interfaces')` builds every layer of regions on the boundary
 route, overlapping or not, so the field is always the interfaces'. On the same scenes the two
-descriptions agree to 4e-13 or better at orders 3 to 9, at both angles, and so does a third
+descriptions agree to 5e-13 or better at orders 3 to 9, at both angles, and so does a third
 that overlaps two blocks of the same material; the step at the routing tolerance is gone (the
 change across it is 8.0e-10 for a change of 2e-8 in overlap, 9.5e-10 rotated, and a hundred
-times smaller for a change a hundred times smaller). A painted layer is built exactly as before, and `'per_shape'`, the default, names what the path has always done.
+times smaller for a change a hundred times smaller). `'per_shape'`, the default, names what the path has always done.
+
+Since 2026-11-29 the setting also integrates over the interfaces of every periodic image, where a
+painted layer under the default stops at a radius that is a length of the cell
+([known limits §1e](../../validation/rcwa/normal-field-known-limits.md)). The field is then the
+same in whichever cell the structure is written. It also means a painted layer no longer answers
+alike under the two settings: the painted description above differs between them by 3.1e-4 in `T`
+at `orders=(3, 3)` and by 1.6e-6 to 1.2e-4 at orders 5 to 9 (3.2e-4, and 3.1e-6 to 2.6e-5, rotated).
+No answer under the default moved.
 
 The closed form also depends on how many shapes a structure is written with. It takes one shape's
 nearest periodic image but blends different shapes, so one pillar in its primitive cell and N
 copies of it in an `(N*a1, a2)` supercell get different fields between the pillars. Their answers
 differ at the truncation error and converge to one value: for four TiO2 pillars at orders 3 and 4,
 `T` by 3.3e-5 and 7.1e-5 and the zero-order phase by 0.012 and 0.007 rad, where Laurent's rule
-gives the two cells the same answer to rounding. `'interfaces'` narrows the gap to 3.7e-7 and 3.2e-7
-in `T` but does not close it on these circles: its kernel radius and sample grid are read off the
-cell, so the supercell gets a wider kernel and coarser sampling per pillar
+gives the two cells the same answer to rounding. `'interfaces'` reads no length of the cell and
+narrows the gap to 1.6e-8 and 1.1e-8 in `T`. What is left is its sample grid, which is counted per
+side of the cell, so the supercell samples each pillar more coarsely
 ([known limits §10](../../validation/rcwa/normal-field-known-limits.md)).
 
 It is experimental, a run that uses it emits `ExperimentalWarning`, and two things stand
@@ -226,23 +234,26 @@ between it and a default:
 - **It is not shown to be more accurate, and has no independent reference yet.** Against
   converged values the two fields err by like amounts at a given order. On the tiles above,
   against Li's rules at order 17 (settled to 2e-4 by then), its errors at orders 3, 5, 7 and 9
-  are 1.3e-2, 6.8e-4, 1.5e-3 and 4.5e-4, and the default's 1.0e-2, 5.9e-4, 2.9e-3 and 5.4e-4.
+  are 1.2e-2, 5.6e-4, 1.5e-3 and 4.6e-4, and the default's 1.0e-2, 5.9e-4, 2.9e-3 and 5.4e-4.
   On a circle of radius 0.25 of the period, a 0.53 x 0.3 rectangle rotated by 0.3 rad, and a
   circle and a rotated rectangle apart, against the value the two fields reach together at
-  order 17 (to 2e-5, 3.7e-4 and 9e-5), the default is the nearer at every order from 5 to 15
+  order 17 (to 2e-5, 3.8e-4 and 9e-5), the default is the nearer at every order from 5 to 15
   on the last, and each is the nearer at some of them on the other two. What differs is the
   manner: there `T` moved one way at every step from order 5 to 17 under `'interfaces'` (by
-  2.8e-4 falling to 1.1e-5 on the circle), where under the default it changed direction on all
+  2.4e-4 falling to 1.1e-5 on the circle), where under the default it changed direction on all
   three (by +4.7e-4 and then -1.3e-3 over the rotated rectangle's last two steps). The
   distance to Li's rules *at the same order*, which this section quoted until 2026-11-21, does
   not measure accuracy: Li's own result at orders 3 to 9 is 6e-4 to 1.7e-2 from its converged
   value.
 - **A layer of circles or ellipses costs far more.** A curve on the boundary route is a polygon
-  of `boundary.POLYGON_VERTICES` (256) edges: one circle of radius 0.25 of the period took 54
-  to 58 s per solve at orders 3 to 9 on the default normal grid, where the closed form took
-  under 0.1 s to 2.9 s (warm NumPy solves on an idle four-core Linux machine, 2026-11-24).
-  Before the NumPy evaluation kept only the live pairs on 2026-11-22
-  ([known limits §1c](../../validation/rcwa/normal-field-known-limits.md)) the same circle took
+  of `boundary.POLYGON_VERTICES` (256) edges: one circle of radius 0.25 of the period took 13
+  to 16 s per solve at orders 3 to 9 on the default normal grid, where the closed form took
+  under 0.1 s to 2.7 s (warm NumPy solves on an idle four-core Linux machine, 2026-11-29).
+  Until that day the same circle took 54 to 58 s; the lattice sum the setting now reads
+  integrates in closed form over a quarter of the distance and sums the rest as a series
+  ([known limits §1e](../../validation/rcwa/normal-field-known-limits.md)). Before the NumPy
+  evaluation kept only the live pairs on 2026-11-22
+  ([known limits §1c](../../validation/rcwa/normal-field-known-limits.md)) it took
   2.5 to 3 minutes against 1 to 20 s, on a machine running other work.
 
 Until 2026-11-18 a third stood there: it stepped where two regions come into contact. The two

@@ -222,7 +222,11 @@ class ShapeNormalMethod(str, Enum):
     layer reads differently as written and as painted, though both are the same structure.
 
     ``'interfaces'`` builds every shape layer the second way, overlapping or not: one field,
-    taken from the interfaces of the structure, whatever description produced it. It is
+    taken from the interfaces of the structure, whatever description produced it. It weighs
+    the interfaces of every periodic image (the lattice sum of
+    :mod:`~wavebit.rcwa._engine.integrated_normal`), so the cell the structure is written in
+    does not enter either; a layer the default paints keeps the compact kernel, whose radius is
+    a length of the cell, and a painting therefore answers differently under the two. It is
     experimental -- not measured against independent references, not shown to be more accurate
     than the default at a given order (``docs/guide/rcwa/boundary-modeling.md``), and a curved
     layer costs far more than the closed form.
