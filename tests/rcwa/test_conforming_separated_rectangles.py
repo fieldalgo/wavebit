@@ -152,7 +152,11 @@ def test_gap_opening_derivative_is_live_at_internal_contact(axis, equal):
     value, derivative = jax.jit(jax.value_and_grad(lambda d: objective(d, jnp)))(0.)
     baseline = objective(0., np)
     assert value == pytest.approx(baseline, abs=3e-10)
-    for h in (1e-4, 1e-5):
+    # Steps this difference resolves. Its rounding error is about 5*s/h for a scatter s
+    # in the objective, and s is 6e-12 with unequal materials: 3e-8 at h = 1e-3, and
+    # 3e-6, the whole bound, at h = 1e-5, where it reads the last bits of three
+    # evaluations rather than the slope. Its truncation, f'''*h**2/12, is 2e-7 at 1e-2.
+    for h in (1e-2, 1e-3):
         secant = 2*(objective(h/2, np)-baseline)/(h/2)-(objective(h, np)-baseline)/h
         assert derivative == pytest.approx(secant, abs=3e-6)
     assert abs(derivative) > 1e-3
