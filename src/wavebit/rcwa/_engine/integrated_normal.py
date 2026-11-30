@@ -41,21 +41,26 @@ _CANDIDATE_CAPACITY = 1024
 #: The lattice sum's near radius, as a fraction of half the reduced cell's longest diagonal.
 #: The answer does not depend on it; the cost does. The near part's work grows with its
 #: square and the number of reciprocal terms falls with it. At most one, since the planned
-#: images are those within the whole of that half diagonal.
-_NEAR_FRACTION = 0.25
+#: images are those within the whole of that half diagonal. On the default grid a 256-gon's
+#: field took 5.8 s at a quarter, 3.7 s at 0.177, 3.3 s at an eighth and 4.2 s at 0.088
+#: while the series was still summed order by order; with the series as it is now an
+#: eighth takes 2.1 s, of which the series is 0.4 s.
+_NEAR_FRACTION = 0.125
 #: The order to which the near part's polynomial follows ``1/r**4`` at the radius. What is
 #: left for the series is that many times differentiable, and its transform falls as the
 #: order plus 2.5 in the exponent. With the reach below, the truncated series leaves a
-#: projector entry 2.3e-10 from its limit on the layer of
-#: ``studies/rcwa/normal_field_lattice_sum/series_truncation.py``; order three left 7.5e-7
-#: at this reach and 6.6e-6 at forty.
+#: projector entry 4.0e-11 from its limit on the layer of
+#: ``studies/rcwa/normal_field_lattice_sum/series_truncation.py``; order three leaves
+#: 3.8e-7 at this reach.
 _WINDOW_ORDER = 9
-#: Reciprocal terms kept: ``|k| * radius`` up to this. The transform has fallen by eleven
-#: decades there (:func:`_far_transform`). The series costs little beside the near part:
-#: half a second of seventeen for a 256-gon on the default grid.
-_SERIES_REACH = 60.0
-#: Entries per ``(reciprocal terms x intervals)`` temporary of :func:`_far_fields`.
+#: Reciprocal terms kept: ``|k| * radius`` up to this. A smaller radius leaves more to the
+#: series: at an eighth, a reach of sixty left 2.8e-10 and seventy 1.5e-10.
+_SERIES_REACH = 80.0
+#: Entries per ``(reciprocal terms x intervals)`` temporary of :func:`_far_fields`: the first
+#: where the series is traced into one program, which pays for every block it is cut into,
+#: and the second where each block runs as it is met and is quickest held in the cache.
 _SERIES_BLOCK = 2_000_000
+_SERIES_EAGER_BLOCK = 100_000
 # The far kernel's transform, :func:`_far_transform`: Chebyshev coefficients written by
 # ``studies/rcwa/normal_field_lattice_sum/kernel_transform.py`` for this order and reach, and
 # checked against quadrature of the definition in
@@ -68,23 +73,25 @@ _NEAR_SERIES = (
     5.1191374371807215e-14, 2.2608177956003187e-15,
 )
 _FAR_SERIES = (
-    1.0426846190597254, -2.0179149466366173, 1.826632981416668,
-    -1.5421478205619954, 1.2075265687709988, -0.868713737143465,
-    0.5651386183123015, -0.3229211017619959, 0.15215961140769568,
-    -0.04845459803891371, -0.0024337426649656685, 0.01865912023047057,
-    -0.01701834972761704, 0.00967172343978379, -0.003251207929710141,
-    -0.00013503814428450346, 0.0009991131032551493, -0.0006667089965608261,
-    0.0001695884542837574, 7.669126572099091e-05, -9.331814614406345e-05,
-    3.3436470646818674e-05, 5.498748379139029e-06, -1.0365189031573872e-05,
-    3.0930057433571913e-06, 1.1035844898171872e-06, -1.056625298636626e-06,
-    1.3733293207708383e-07, 1.466285764159006e-07, -5.8088309613697366e-08,
-    -1.1956307501698778e-08, 1.2307004559817757e-08, -1.1071365853111053e-09,
-    -1.2471158628517609e-09, 2.2856182660901316e-10, 1.7383182089226005e-10,
-    -7.813059895013038e-11, 5.244695194353734e-12, 1.196890489499446e-13,
-    3.1487870886427164e-12, -2.2114032964927578e-12, 8.519715880016393e-13,
-    -3.7614407833585824e-13, 1.963891094979139e-13, -1.2741389007569783e-13,
-    2.4695919721952066e-14, -5.77933224869735e-14, 3.1140177185486747e-15,
-    -1.835850476609312e-15,
+    0.8909098229913719, -1.7397026811253893, 1.6184121581940807,
+    -1.4322540343171586, 1.2023389119922836, -0.9530853265133834,
+    0.7083828605232035, -0.4881700178411186, 0.30604992734240927,
+    -0.16830135508663024, 0.07431302390588418, -0.018159533522318437,
+    -0.009177638433370801, 0.017513929730862545, -0.0155860249234177,
+    0.009905524341523694, -0.004414473383817895, 0.0008014206073102379,
+    0.0007973061987828537, -0.001014487364535356, 0.0006236702396209169,
+    -0.00018108904167832954, -7.002604206299998e-05, 0.0001232513160578543,
+    -7.446055672002746e-05, 1.4808688483843283e-05, 1.4317424460737802e-05,
+    -1.4856377792970423e-05, 5.057857692598165e-06, 1.6865578233070781e-06,
+    -2.627999595063104e-06, 9.476192006608505e-07, 2.9188183050790336e-07,
+    -4.087043348188171e-07, 9.524801838398339e-08, 7.212529435545277e-08,
+    -5.1484157305806734e-08, 1.8693535999934274e-10, 1.1566451873198633e-08,
+    -3.1298125176080518e-09, -1.68111212742107e-09, 1.0507043579367807e-09,
+    6.709533580625139e-11, -1.8729525708916077e-10, 1.5262965988821498e-11,
+    3.161973988829763e-11, -9.403271819218966e-12, -1.953759218567134e-12,
+    9.314205444689799e-13, 5.592145157894337e-13, -3.8684730771691124e-13,
+    1.164588576741085e-13, 2.1860148003270626e-15, 4.3688188438925406e-14,
+    -1.1978611549019797e-14, 3.456296735206905e-15, -6.7252514523301515e-15,
 )
 
 
@@ -259,7 +266,15 @@ def _far_fields(xp, grid, lattice, transform, dtype, radius, a, e, l2, weight, n
     The orders are a fixed rectangle that holds every ``k`` with ``|k| * radius <=
     _SERIES_REACH`` on any cell with this reduction: ``k.a1 = 2 pi m1`` bounds ``|m1|`` by
     ``|k| |a1| / 2 pi``, ``a1`` is an integer combination of the reduced vectors, and the
-    radius is at least ``_NEAR_FRACTION / 2`` of the longer of those.
+    radius is at least ``_NEAR_FRACTION / 2`` of the longer of those. The fields are real,
+    so half of the rectangle is summed and counted twice.
+
+    ``S(k)`` for every order and interval is most of the work, and it is done without a
+    transcendental function per pair: with ``k = m1 b1 + m2 b2``, both ``k.mid`` and
+    ``k.e / 2`` are a term in ``m1`` plus a term in ``m2``, so their cosines and sines come
+    from one table per lattice direction by the addition formulas. That and the half plane
+    took a 256-gon's series on the default grid from 0.38 s to 0.1 s before the near
+    radius was halved, which put four times the orders in it.
     """
     import numpy as np
     from wavebit.lattice import reduction_transform
@@ -272,13 +287,15 @@ def _far_fields(xp, grid, lattice, transform, dtype, radius, a, e, l2, weight, n
     reach = _SERIES_REACH / (math.pi * _NEAR_FRACTION)
     k1 = int(math.ceil(reach * (abs(t11) + abs(t10))))
     k2 = int(math.ceil(reach * (abs(t01) + abs(t00))))
+    # Half the rectangle: the term of -k is the conjugate of the term of k, so an order
+    # with m2 > 0 stands for both and the row m2 = 0 holds its own two halves.
     order1 = np.arange(-k1, k1 + 1)
-    order2 = np.arange(-k2, k2 + 1)
-    m1 = xp.asarray(np.tile(order1, len(order2)), dtype=dtype)
-    m2 = xp.asarray(np.repeat(order2, len(order1)), dtype=dtype)
+    order2 = np.arange(0, k2 + 1)
+    m1 = xp.asarray(order1, dtype=dtype)[:, None]
+    m2 = xp.asarray(order2, dtype=dtype)[:, None]
     two_pi = 2 * math.pi
-    kx = two_pi * (m1 * a2y - m2 * a1y) / det
-    ky = two_pi * (m2 * a1x - m1 * a2x) / det
+    kx = two_pi * (m1[None, :, 0] * a2y - m2 * a1y) / det
+    ky = two_pi * (m2 * a1x - m1[None, :, 0] * a2x) / det
     # The zero order's square root has no slope to give a traced cell.
     square = kx * kx + ky * ky
     positive = square > 0
@@ -286,6 +303,7 @@ def _far_fields(xp, grid, lattice, transform, dtype, radius, a, e, l2, weight, n
         positive, xp.sqrt(xp.where(positive, square, xp.ones_like(square))), xp.zeros_like(square)
     )
     gain = _far_transform(xp, modulus * radius) * radius / xp.abs(det)
+    gain = gain * xp.asarray(np.where(order2 > 0, 2.0, 1.0), dtype=dtype)[:, None]
 
     length = xp.sqrt(l2)
     measure = weight * length
@@ -294,22 +312,52 @@ def _far_fields(xp, grid, lattice, transform, dtype, radius, a, e, l2, weight, n
     # in it and the series in the solve's.
     mid_x = xp.astype(a[:, 0] + e[:, 0] / 2, dtype)
     mid_y = xp.astype(a[:, 1] + e[:, 1] / 2, dtype)
-    real, imaginary = [], []
-    step = max(1, _SERIES_BLOCK // max(1, int(a.shape[0])))
-    for start in range(0, int(m1.shape[0]), step):
-        bx, by = kx[start:start + step, None], ky[start:start + step, None]
-        phase = bx * mid_x[None, :] + by * mid_y[None, :]
-        z = (bx * e[None, :, 0] + by * e[None, :, 1]) / 2
-        tiny = xp.abs(z) < 1e-3
-        z_safe = xp.where(tiny, xp.ones_like(z), z)
-        sinc = xp.where(tiny, 1 - z * z / 6, xp.sin(z_safe) / z_safe)
-        real.append(xp.matmul(sinc * xp.cos(phase), parts))
-        imaginary.append(-xp.matmul(sinc * xp.sin(phase), parts))
-    shape = (len(order2), len(order1), 4)
-    real = xp.permute_dims(xp.reshape(gain[:, None] * xp.concat(real, axis=0), shape), (2, 0, 1))
-    imaginary = xp.permute_dims(
-        xp.reshape(gain[:, None] * xp.concat(imaginary, axis=0), shape), (2, 0, 1)
-    )
+    e_x, e_y = xp.astype(e[:, 0], dtype), xp.astype(e[:, 1], dtype)
+    # k.q = 2 pi (m1 q1 + m2 q2) in the fractional coordinates of q, so the cosine and sine
+    # of every order's phase are products of two tables, one per lattice direction, and the
+    # only transcendental work is those tables: orders along one direction times intervals.
+    mid_1 = two_pi * (a2y * mid_x - a2x * mid_y) / det
+    mid_2 = two_pi * (a1x * mid_y - a1y * mid_x) / det
+    half_1 = math.pi * (a2y * e_x - a2x * e_y) / det
+    half_2 = math.pi * (a1x * e_y - a1y * e_x) / det
+    count, wide = int(a.shape[0]), len(order1)
+    block = _SERIES_BLOCK if "jax" in xp.__name__ else _SERIES_EAGER_BLOCK
+    width = max(1, min(count, block // wide))
+    step = max(1, block // (wide * width))
+    real = imaginary = None
+    for first in range(0, count, width):
+        chosen = slice(first, first + width)
+        held = parts[chosen]
+        z_1 = m1 * half_1[None, chosen]
+        cos_z1, sin_z1 = xp.cos(z_1), xp.sin(z_1)
+        phase = m1 * mid_1[None, chosen]
+        cos_1, sin_1 = xp.cos(phase), xp.sin(phase)
+        real_rows, imaginary_rows = [], []
+        for low in range(0, len(order2), step):
+            z_2 = (m2[low:low + step] * half_2[None, chosen])[:, None, :]
+            cos_z2, sin_z2 = xp.cos(z_2), xp.sin(z_2)
+            phase = (m2[low:low + step] * mid_2[None, chosen])[:, None, :]
+            cos_2, sin_2 = xp.cos(phase), xp.sin(phase)
+            z = z_2 + z_1[None, :, :]
+            tiny = xp.abs(z) < 1e-3
+            sinc = xp.where(
+                tiny,
+                1 - z * z / 6,
+                (sin_z2 * cos_z1[None, :, :] + cos_z2 * sin_z1[None, :, :])
+                / xp.where(tiny, xp.ones_like(z), z),
+            )
+            cosine = sinc * (cos_2 * cos_1[None, :, :] - sin_2 * sin_1[None, :, :])
+            sine = sinc * (sin_2 * cos_1[None, :, :] + cos_2 * sin_1[None, :, :])
+            shape = (cosine.shape[0], wide, 4)
+            flat = (cosine.shape[0] * wide, cosine.shape[2])
+            real_rows.append(xp.reshape(xp.matmul(xp.reshape(cosine, flat), held), shape))
+            imaginary_rows.append(-xp.reshape(xp.matmul(xp.reshape(sine, flat), held), shape))
+        real_rows = xp.concat(real_rows, axis=0)
+        imaginary_rows = xp.concat(imaginary_rows, axis=0)
+        real = real_rows if real is None else real + real_rows
+        imaginary = imaginary_rows if imaginary is None else imaginary + imaginary_rows
+    real = xp.permute_dims(gain[:, :, None] * real, (2, 0, 1))
+    imaginary = xp.permute_dims(gain[:, :, None] * imaginary, (2, 0, 1))
 
     def phases(orders, count):
         # 2 pi m (i + 1/2) / count, reduced exactly before the cosine.
@@ -673,10 +721,11 @@ def projector_fields(
 #: intervals within the support radius of it, so a larger tile keeps more of them and pays
 #: less per tile. The compact measure's radius is the whole half diagonal: a tile keeps most
 #: of the layer whatever its size, and eight samples a side is the fastest. The lattice
-#: sum's near radius is a fraction of that, and thirty-two is: a 256-gon's field on the
-#: default grid took 11.2 s at eight and 5.4 s at thirty-two (whole solves). Every value is
-#: the same to the bit, since the tile decides which pairs are looked at and not how they
-#: are summed.
+#: sum's near radius is a fraction of that, and thirty-two is: at a quarter of the half
+#: diagonal a 256-gon's field on the default grid took 11.2 s at eight and 5.4 s at
+#: thirty-two, and at an eighth 3.9 s at sixteen, 2.6 s at thirty-two and 2.8 s at
+#: sixty-four (whole solves). Every value is the same to the bit, since the tile decides
+#: which pairs are looked at and not how they are summed.
 _TILE = 8
 _LATTICE_TILE = 32
 

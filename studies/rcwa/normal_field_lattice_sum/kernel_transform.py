@@ -36,9 +36,9 @@ from scipy.special import j0, j1
 
 ORDER = 9
 SPLIT = 5.0
-REACH = 60.0
+REACH = 80.0
 NEAR_DEGREE = 10
-FAR_DEGREE = 48
+FAR_DEGREE = 56
 
 
 def ji0(x):
@@ -100,11 +100,11 @@ def main():
     print(f'order {ORDER}, split {SPLIT}, reach {REACH}')
     near = chebyshev.chebinterpolate(lambda t: entire_part((t + 1) * SPLIT**2 / 2), NEAR_DEGREE)
     far = chebyshev.chebinterpolate(lambda t: transform((t * (REACH - SPLIT) + REACH + SPLIT) / 2), FAR_DEGREE)
-    x = np.linspace(0.0, REACH, 12001)
+    x = np.linspace(0.0, REACH, 16001)
     exact = transform(x)
     print(f'g(0) / pi = {float(exact[0] / math.pi)!r}  (order + 2 = {ORDER + 2})')
-    print(f'g at 20, 40, 60 = {transform([20.0])[0]:.3e}, {transform([40.0])[0]:.3e}, {transform([60.0])[0]:.3e}')
-    print(f'largest |fit - g| on [0, {REACH:g}] at 12001 points = {np.max(np.abs(evaluate(x, near, far) - exact)):.2e}')
+    print('g at 20, 40, 60, 80 = ' + ', '.join(f'{value:.3e}' for value in transform([20.0, 40.0, 60.0, 80.0])))
+    print(f'largest |fit - g| on [0, {REACH:g}] at {len(x)} points = {np.max(np.abs(evaluate(x, near, far) - exact)):.2e}')
     print(table('_NEAR_SERIES', near))
     print(table('_FAR_SERIES', far))
 

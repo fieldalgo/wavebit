@@ -46,7 +46,7 @@ The first three printed logs, concatenated in that order, are
 ``studies/rcwa/supercell_normal_field/records/supercell_normal_field.log``, as measured on
 2026-11-24, when ``'interfaces'`` read the compact measure.
 ``records/supercell_normal_field_lattice_sum.log`` holds ``interfaces`` and ``lattice_sum`` as
-measured on 2026-11-29. The write-up is §10 of
+measured on 2026-11-30 (on 2026-11-29 the differences read the same and a pair took 66 to 90 s). The write-up is §10 of
 ``docs/validation/rcwa/normal-field-known-limits.md``.
 """
 
