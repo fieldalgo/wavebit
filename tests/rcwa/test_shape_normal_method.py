@@ -11,10 +11,11 @@ default is unchanged bit for bit; under ``'interfaces'`` the two descriptions ag
 round-off and the routing step is gone; a frozen record says which method it was taken under
 and refuses the other; the option survives a job and a JAX trace.
 
-Since 2026-11-29 ``'interfaces'`` also reads the interfaces through the lattice sum, which has
-no length of the cell in it, where the default's painted layers keep the compact measure
-(``tests/rcwa/test_interfaces_lattice_sum.py``). A painting therefore answers differently
-under the two methods, at the level of the truncation error.
+The boundary route reads the interfaces through the lattice sum, which has no length of the
+cell in it: under ``'interfaces'`` since 2026-11-29 and under the default since 2026-11-30
+(``tests/rcwa/test_interfaces_lattice_sum.py``). Between those dates a layer the default
+painted kept the compact measure and answered differently under the two methods; a painting
+answers alike under them again.
 """
 import json
 
@@ -76,11 +77,10 @@ def test_under_interfaces_tiles_and_a_painting_of_one_structure_agree():
     assert gap(answers(TILES, default), answers(PAINTING, default)) > 1e-5
     tiles, painting = answers(TILES, INTERFACES), answers(PAINTING, INTERFACES)
     assert gap(tiles, painting) < 1e-12
-    # The painting is built on its interfaces under both methods, but not through the same
-    # measure: the default keeps the compact one, whose radius is a length of the cell, and
-    # 'interfaces' reads the lattice sum. Until 2026-11-29 the switch did not move a painting
-    # at all; here it moves this one by 9.0e-5.
-    assert 1e-6 < gap(painting, answers(PAINTING, default)) < 1e-3
+    # The painting is built on its interfaces under both methods, through one measure: the
+    # switch does not move a painting. (From 2026-11-29 to 2026-11-30 the default kept the
+    # compact measure there and the two differed by 9.0e-5 on this one.)
+    assert gap(painting, answers(PAINTING, default)) < 1e-12
     assert abs(np.sum(tiles[0]) + np.sum(tiles[1]) - 1.) < 1e-12
 
 

@@ -3001,9 +3001,10 @@ def to_conv_mat_parametric_layers(layer_shapes, half_width_u, half_width_v, latt
 
     ``every_shape_layer_on_interfaces`` is the solver's ``shape_normal_method='interfaces'``:
     every layer holding a shape takes the boundary route, overlapping or not, so its normal
-    field is the interfaces' line integral rather than the closed form's, and the integral is
-    the lattice sum over every periodic image rather than the compact kernel, whose radius is
-    a length of the cell. Read under NVF with
+    field is the interfaces' line integral rather than the closed form's. That integral is the
+    lattice sum over every periodic image whichever method sent the layer to the route: a
+    layer the default sends there (shapes that overlap, or any polygon) read the compact
+    kernel, whose radius is a length of the cell, until 2026-11-30. Read under NVF with
     the linear projector only (the solver refuses it elsewhere, and so does this function). A
     frozen ``None`` plan on a shape layer cannot serve it -- that slot means "sum this layer"
     -- and is refused rather than summed.
@@ -3054,11 +3055,12 @@ def to_conv_mat_parametric_layers(layer_shapes, half_width_u, half_width_v, latt
             # the layer stays here -- exact, and cheaper.
             from wavebit.rcwa._engine.boundary import to_conv_mat_boundary_layer
             options = {}
-            if every:
-                # The method that reads the structure's interfaces alone reads them from every
-                # periodic image, so no length of the cell enters either
-                # (:mod:`.integrated_normal`). A layer the default sends here keeps the compact
-                # measure: its answers are the default's, and those do not move.
+            if not laurent and nvf_projector in (None, 'linear'):
+                # The route's linear field reads the structure's interfaces from every periodic
+                # image, so no length of the cell enters it (:mod:`.integrated_normal`),
+                # whichever method sent the layer here. Until 2026-11-30 a layer the default
+                # sent here read the compact measure, whose radius is half the reduced cell's
+                # longest diagonal; no solve selects that measure now.
                 options['lattice_sum'] = True
             if laurent:
                 options['laurent'] = True

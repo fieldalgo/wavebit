@@ -191,14 +191,16 @@ machine-readable form.
 The routing makes two choices at once: whether a layer is painted, and which normal field NVF
 builds for it. The first is forced -- adding overlapping regions is a different structure -- and
 the second is not. A painted layer's field is the line integral over the interfaces left once the
-painting is resolved ([known limits §1c](../../validation/rcwa/normal-field-known-limits.md));
+painting is resolved, in every periodic image
+([known limits §1c and §1e](../../validation/rcwa/normal-field-known-limits.md));
 a layer of disjoint regions takes the closed form's, built region by region. They are different
 fields for the same structure, and under the default that shows twice:
 
 - **One structure, two descriptions, two answers.** A 0.6 x 0.6 block of `epsilon = 4` whose
   middle 0.2 strip is `epsilon = 9`, written as three abutting tiles and as the block with the
-  strip painted over it: `T` differs by 2.6e-3 at `orders=(3, 3)` (3.0e-3 with the pattern
-  rotated by 0.3 rad) and by 8.7e-5 to 1.4e-3 at orders 5 to 9.
+  strip painted over it: `T` differs by 2.2e-3 at `orders=(3, 3)` (2.6e-3 with the pattern
+  rotated by 0.3 rad) and by 2.9e-5 to 1.4e-3 at orders 5 to 9 (measured 2026-11-30; while the
+  painted layer read the earlier measure these were 2.6e-3, 3.0e-3 and 8.7e-5 to 1.4e-3).
 - **A step at the routing tolerance.** Two 0.3 x 0.3 boxes overlapping by just under and just
   over `1e-6` of the period change builders between them, and `T` steps by 5.4e-4 (8.0e-4 with
   the pair rotated by 0.3 rad) however small the change in overlap.
@@ -210,13 +212,16 @@ that overlaps two blocks of the same material; the step at the routing tolerance
 change across it is 8.0e-10 for a change of 2e-8 in overlap, 9.5e-10 rotated, and a hundred
 times smaller for a change a hundred times smaller). `'per_shape'`, the default, names what the path has always done.
 
-Since 2026-11-29 the setting also integrates over the interfaces of every periodic image, where a
-painted layer under the default stops at a radius that is a length of the cell
+The boundary route integrates over the interfaces of every periodic image: under `'interfaces'`
+since 2026-11-29, and since 2026-11-30 under the default too, for the layers the default sends
+there (regions that overlap, or any polygon)
 ([known limits §1e](../../validation/rcwa/normal-field-known-limits.md)). The field is then the
-same in whichever cell the structure is written. It also means a painted layer no longer answers
-alike under the two settings: the painted description above differs between them by 3.1e-4 in `T`
-at `orders=(3, 3)` and by 1.6e-6 to 1.2e-4 at orders 5 to 9 (3.2e-4, and 3.1e-6 to 2.6e-5, rotated).
-No answer under the default moved.
+same in whichever cell the structure is written, and a painted layer answers alike under the two
+settings. Between those dates it did not: the default stopped at a radius that is a length of the
+cell, and the painted description above differed between the settings by 3.1e-4 in `T` at
+`orders=(3, 3)` and by 1.6e-6 to 1.2e-4 at orders 5 to 9 (3.2e-4, and 3.1e-6 to 2.6e-5, rotated).
+That is how far the default's answer on that painting moved on 2026-11-30. A layer of disjoint
+rectangles, circles and ellipses is built in closed form and did not move.
 
 The closed form also depends on how many shapes a structure is written with. It takes one shape's
 nearest periodic image but blends different shapes, so one pillar in its primitive cell and N
