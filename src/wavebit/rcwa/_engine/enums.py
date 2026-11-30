@@ -217,16 +217,16 @@ class ShapeNormalMethod(str, Enum):
     the normal field shape by shape (:func:`~wavebit.rcwa._engine.parametric.to_conv_mat_parametric_nvf`);
     a layer the painting has to resolve -- shapes overlapping by more than ``1e-6`` of the
     period, or any polygon -- is cut into disjoint regions, and its field is the line integral
-    over the interfaces those regions leave (:mod:`~wavebit.rcwa._engine.boundary`). The two
+    over the interfaces those regions leave, in every periodic image
+    (:mod:`~wavebit.rcwa._engine.boundary`, :mod:`~wavebit.rcwa._engine.integrated_normal`). The two
     fields differ, so the answer steps where a layer crosses the routing tolerance, and a
     layer reads differently as written and as painted, though both are the same structure.
 
     ``'interfaces'`` builds every shape layer the second way, overlapping or not: one field,
-    taken from the interfaces of the structure, whatever description produced it. It weighs
-    the interfaces of every periodic image (the lattice sum of
-    :mod:`~wavebit.rcwa._engine.integrated_normal`), so the cell the structure is written in
-    does not enter either; a layer the default paints keeps the compact kernel, whose radius is
-    a length of the cell, and a painting therefore answers differently under the two. It is
+    taken from the interfaces of the structure, whatever description produced it. The
+    boundary route weighs the interfaces of every periodic image under either method (the
+    lattice sum), so the cell the structure is written in does not enter there, and a layer
+    the default paints answers alike under the two. It is
     experimental -- not measured against independent references, not shown to be more accurate
     than the default at a given order (``docs/guide/rcwa/boundary-modeling.md``), and a curved
     layer costs far more than the closed form.

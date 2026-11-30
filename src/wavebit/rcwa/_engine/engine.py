@@ -5591,14 +5591,16 @@ class CoreFactorizationMixin:
         normal field built shape by shape; a layer the painting resolves -- shapes overlapping
         by more than ``OVERLAP_TOL_REL`` of the period, or any polygon -- takes the boundary
         route, whose field is the line integral over the interfaces left once the painting is
-        resolved (``docs/validation/rcwa/normal-field-known-limits.md`` §1c). The two fields
+        resolved, in every periodic image
+        (``docs/validation/rcwa/normal-field-known-limits.md`` §1c and §1e). The two fields
         differ, so a layer's answer steps where its shapes cross the routing tolerance, and one
         structure described two ways -- tiles, or a painting -- reads two ways.
 
         ``'interfaces'`` sends every shape layer down the boundary route, overlapping or not,
-        so the field is the interfaces' whatever description produced them, and integrates
-        over every periodic image (the lattice sum of §1c), so it is the same in whichever cell
-        the structure is written. The default's painted layers keep the compact kernel.
+        so the field is the interfaces' whatever description produced them. The route
+        integrates over every periodic image under either method (the lattice sum of §1e), so
+        a painted layer answers alike under the two and its field is the same in whichever
+        cell the structure is written.
         Experimental: it has no independent reference yet, it is not shown to be more
         accurate than the default at a given order, and a curved layer costs far more than the
         closed form. See
