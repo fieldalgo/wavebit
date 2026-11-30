@@ -6,7 +6,7 @@ chosen order at the radius; the far part is a Fourier series over the reciprocal
 up to ``|k| * radius = reach``. The far kernel has as many continuous derivatives as the order,
 so its transform falls as ``x**-(order + 2.5)``, and a straight interval's own coefficient falls
 as ``1/x``: what the truncation leaves in the projector depends on the order and the reach, and
-this measures it.
+this measures it. A smaller radius leaves more to the series, so the radius is varied too.
 
 One layer: a quadrilateral of permittivity 4 and a wedge of 9 in a unit cell of background 1,
 sampled 40 x 40. The module is run with its order, reach and radius replaced, and with the
@@ -15,7 +15,7 @@ stored coefficients, which exist for the shipped order alone. The reference is o
 reach 160 and half the cell's half diagonal; order 11 at a quarter of it and the same reach
 is printed against it first, as the reference's own uncertainty.
 
-Run from the repository root (about two minutes):
+Run from the repository root (about five minutes):
 
     python studies/rcwa/normal_field_lattice_sum/series_truncation.py
 
@@ -79,10 +79,10 @@ def main():
     reference = field(9, 160.0, 0.5)
     print(f'order 11, reach 160, radius 0.25 against the reference: '
           f'{np.abs(field(11, 160.0, 0.25) - reference).max():.1e}')
-    reaches = (30.0, 40.0, 50.0, 60.0, 80.0)
+    reaches = (40.0, 60.0, 70.0, 80.0, 100.0)
     print('largest difference of a projector entry from the reference')
     print('radius  order  ' + '  '.join(f'reach {reach:<4g}' for reach in reaches))
-    for fraction in (0.25, 0.5):
+    for fraction in (0.125, 0.25, 0.5):
         for order in (3, 5, 7, 9):
             row = [np.abs(field(order, reach, fraction) - reference).max() for reach in reaches]
             print(f'{fraction:<6g}  {order:<5d}  ' + '  '.join(f'{value:<10.1e}' for value in row))

@@ -246,11 +246,12 @@ between it and a default:
   not measure accuracy: Li's own result at orders 3 to 9 is 6e-4 to 1.7e-2 from its converged
   value.
 - **A layer of circles or ellipses costs far more.** A curve on the boundary route is a polygon
-  of `boundary.POLYGON_VERTICES` (256) edges: one circle of radius 0.25 of the period took 13
-  to 16 s per solve at orders 3 to 9 on the default normal grid, where the closed form took
-  under 0.1 s to 2.7 s (warm NumPy solves on an idle four-core Linux machine, 2026-11-29).
-  Until that day the same circle took 54 to 58 s; the lattice sum the setting now reads
-  integrates in closed form over a quarter of the distance and sums the rest as a series
+  of `boundary.POLYGON_VERTICES` (256) edges: one circle of radius 0.25 of the period took 2.2
+  to 4.2 s per solve at orders 3 to 9 on the default normal grid, where the closed form took
+  0.1 s to 2.1 s (warm NumPy solves on an idle four-core Linux machine, 2026-11-30). The day
+  before the same circle took 13 to 16 s, and until 2026-11-29 54 to 58 s: the lattice sum
+  the setting reads since then integrates in closed form over an eighth of the distance the
+  earlier measure covered and sums the rest as a series
   ([known limits §1e](../../validation/rcwa/normal-field-known-limits.md)). Before the NumPy
   evaluation kept only the live pairs on 2026-11-22
   ([known limits §1c](../../validation/rcwa/normal-field-known-limits.md)) it took

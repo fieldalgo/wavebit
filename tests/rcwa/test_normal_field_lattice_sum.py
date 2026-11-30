@@ -54,7 +54,7 @@ def transform_by_quadrature(x):
     return 2 * math.pi * (inner + outer)
 
 
-@pytest.mark.parametrize("x", [0.0, 0.3, 4.9, 5.0, 5.1, 7.5, 20.0, 39.9, 59.9])
+@pytest.mark.parametrize("x", [0.0, 0.3, 4.9, 5.0, 5.1, 7.5, 20.0, 39.9, 59.9, 65.0, 79.9])
 def test_the_far_transform_is_the_transform_of_the_far_kernel(x):
     got = float(inormal._far_transform(np, np.array([x]))[0])
     assert got == pytest.approx(transform_by_quadrature(x), abs=2e-9)
@@ -228,14 +228,68 @@ def test_the_field_is_the_direct_sum_over_every_image(cell):
     np.testing.assert_allclose(got, want, rtol=0, atol=2e-8)
 
 
+def _series_scene(cell):
+    """Seven intervals for :func:`_far_fields` at the module's own radius: one too short for
+    its sinc to be taken as a quotient, one of negative weight as a facing correction has."""
+    rng = np.random.default_rng(3)
+    basis = np.array(cell)
+    a = (basis @ rng.uniform(-0.2, 1.2, (2, 7))).T
+    e = rng.normal(0.0, 0.2, (7, 2))
+    e[2] = (3e-9, -4e-9)
+    weight = rng.uniform(0.5, 2.0, 7)
+    weight[4] = -0.3
+    length = np.hypot(e[:, 0], e[:, 1])
+    reduced = np.array(b.reduced_basis(cell, b.reduction_transform(cell)), dtype=float)
+    radius = inormal._NEAR_FRACTION * 0.5 * math.sqrt(max(
+        np.sum((reduced[:, 0] + reduced[:, 1]) ** 2), np.sum((reduced[:, 0] - reduced[:, 1]) ** 2)
+    ))
+    return radius, a, e, length**2, weight, e[:, 1] / length, -e[:, 0] / length
+
+
+@pytest.mark.parametrize("cell", [((1.0, 0.0), (0.0, 1.0)), ((1.0, 0.35), (0.0, 0.8))],
+                         ids=["square", "skewed"])
+@pytest.mark.parametrize("block", [None, 2000])
+def test_the_far_series_is_every_reciprocal_term(monkeypatch, cell, block):
+    """The series keeps the orders of a half plane, each standing for itself and its
+    conjugate, and takes every phase as a product of one table per lattice direction. Here it
+    is written term by term over the whole plane, complex. A small block cuts the intervals
+    and the orders into passes; the sum does not depend on the cut."""
+    if block is not None:
+        monkeypatch.setattr(inormal, "_SERIES_EAGER_BLOCK", block)
+    radius, a, e, l2, weight, nx, ny = _series_scene(cell)
+    grid = (5, 6)
+    got = inormal._far_fields(np, grid, cell, None, np.float64, radius, a, e, l2, weight, nx, ny)
+
+    basis = np.array(cell)
+    reciprocal = 2 * math.pi * np.linalg.inv(basis)  # rows b1, b2
+    reach = inormal._SERIES_REACH / radius
+    bound = int(math.ceil(reach * max(np.hypot(*basis[:, 0]), np.hypot(*basis[:, 1])) / (2 * math.pi)))
+    m1, m2 = (m.reshape(-1) for m in np.meshgrid(*[np.arange(-bound, bound + 1)] * 2))
+    k = m1[:, None] * reciprocal[0] + m2[:, None] * reciprocal[1]
+    modulus = np.hypot(k[:, 0], k[:, 1])
+    k, modulus = k[modulus <= reach], modulus[modulus <= reach]
+    gain = inormal._far_transform(np, modulus * radius) * radius / abs(np.linalg.det(basis))
+    length = np.sqrt(l2)
+    mid = a + e / 2
+    structure = length * np.exp(-1j * (k @ mid.T)) * np.sinc((k @ e.T) / (2 * math.pi))
+    parts = np.stack([weight, weight * nx * nx, weight * nx * ny, weight * ny * ny], axis=-1)
+    coefficient = gain[:, None] * (structure @ parts)
+    row, column = (index.reshape(-1) for index in np.meshgrid(*map(np.arange, grid), indexing="ij"))
+    points = ((column + 0.5) / grid[1])[:, None] * basis[:, 0] + ((row + 0.5) / grid[0])[:, None] * basis[:, 1]
+    want = np.real(np.exp(1j * (points @ k.T)) @ coefficient)
+    assert np.abs(want).max() > 1.0
+    np.testing.assert_allclose(got, want, rtol=0, atol=1e-11)
+
+
 @pytest.mark.parametrize("scene", sorted(SCENES))
 def test_the_near_radius_does_not_enter_the_field(monkeypatch, scene):
     """The scenes hold what the far part has to count with care: curves, a skewed cell, an
-    interface the clipper lists twice (the painted circles), a facing pair's correction."""
+    interface the clipper lists twice (the painted circles), a facing pair's correction.
+    A quarter is the radius the measure was first shipped with."""
     cell, shapes = SCENES[scene]
     grid = (20, 24)
     want = fields(cell, shapes(cell), grid, np.float64, lattice_sum=True)
-    for fraction in (0.5, 1.0):
+    for fraction in (0.25, 0.5, 1.0):
         monkeypatch.setattr(inormal, "_NEAR_FRACTION", fraction)
         got = fields(cell, shapes(cell), grid, np.float64, lattice_sum=True)
         np.testing.assert_allclose(got, want, rtol=0, atol=5e-10)
