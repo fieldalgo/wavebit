@@ -669,7 +669,16 @@ def projector_fields(
 # NumPy still reduces this way is checked once per width against ``numpy.sum`` itself
 # (:func:`_tree_matches_numpy`); on any mismatch the dense evaluation runs instead.
 
+#: Samples per side of the square tiles :func:`_sparse_fields` takes. A tile's box keeps the
+#: intervals within the support radius of it, so a larger tile keeps more of them and pays
+#: less per tile. The compact measure's radius is the whole half diagonal: a tile keeps most
+#: of the layer whatever its size, and eight samples a side is the fastest. The lattice
+#: sum's near radius is a fraction of that, and thirty-two is: a 256-gon's field on the
+#: default grid took 11.2 s at eight and 5.4 s at thirty-two (whole solves). Every value is
+#: the same to the bit, since the tile decides which pairs are looked at and not how they
+#: are summed.
 _TILE = 8
+_LATTICE_TILE = 32
 
 
 def _pairwise_plan(n):
@@ -766,13 +775,16 @@ def _tree_sum(rows, columns, values, count, plan):
     dense = np.zeros((width, leaves * count), dtype=values.dtype)
     dense[:, (used % leaves) * count + used // leaves] = res
     dense = dense.reshape(width, leaves, count)
+    return np.zeros((width, count), dtype=values.dtype) + _leaf_sums(tree, dense)
 
-    def combine(node):
-        if isinstance(node, tuple):
-            return combine(node[0]) + combine(node[1])
-        return dense[:, node]
 
-    return np.zeros((width, count), dtype=values.dtype) + combine(tree)
+def _leaf_sums(node, dense):
+    """The leaves' sums added in the order of the tree. A module function: a closure that
+    called itself would be a reference cycle holding ``dense`` until the collector ran, a
+    megabyte per tile."""
+    if isinstance(node, tuple):
+        return _leaf_sums(node[0], dense) + _leaf_sums(node[1], dense)
+    return dense[:, node]
 
 
 _TREE_CHECKED = {}
@@ -884,14 +896,16 @@ def _free_mass(lo, hi, length, h2, d, d3, lattice_sum=False):
     q = length / ds
     x2 = h2 * q**2
     f = np.full_like(x2, 9 / 19)
-    g = np.full_like(x2, 1 / 17)
     scratch = np.empty_like(x2)
+    # The lattice sum has no 1/r**2 moment in it; its series and closed form are left out.
+    g = None if lattice_sum else np.full_like(x2, 1 / 17)
     for k in range(7, -1, -1):
         np.multiply(x2, f, out=scratch)
         np.subtract((k + 1) / (2 * k + 3), scratch, out=f)
-        np.multiply(x2, g, out=scratch)
-        np.subtract(1 / (2 * k + 1), scratch, out=g)
-    w2 = d3 * q * g
+        if g is not None:
+            np.multiply(x2, g, out=scratch)
+            np.subtract(1 / (2 * k + 1), scratch, out=g)
+    w2 = None if lattice_sum else d3 * q * g
     w4 = d3 * length / (ds**2 + h2 * length**2) + (d * length / ds) ** 3 * f
     s = np.flatnonzero(~small)
     if len(s):
@@ -900,7 +914,8 @@ def _free_mass(lo, hi, length, h2, d, d3, lattice_sum=False):
         angle = np.arctan2(h * ll, h * h + lg * hh)
         denom0 = h * h + lg * lg
         denom1 = h * h + hh * hh
-        w2[s] = ld3 * angle / h
+        if w2 is not None:
+            w2[s] = ld3 * angle / h
         w4[s] = (dl / h) ** 3 * (angle + h * (hh / denom1 - lg / denom0)) / 2
     if lattice_sum:
         return np.maximum(w4 - d3 * _window_moment(lo, hi, length, h2), 0)
@@ -948,9 +963,10 @@ def _sparse_fields(pts, grid, A, E, L2, valid, contrast, nx, ny, radius, thresho
         sub_nx2, sub_ny2 = sub_nx**2, sub_ny**2
 
     nx2, ny2 = nx**2, ny**2
-    for i0 in range(0, grid[0], _TILE):
-        for j0 in range(0, grid[1], _TILE):
-            sel = flat[i0:i0 + _TILE, j0:j0 + _TILE].reshape(-1)
+    tile = _TILE if far is None else _LATTICE_TILE
+    for i0 in range(0, grid[0], tile):
+        for j0 in range(0, grid[1], tile):
+            sel = flat[i0:i0 + tile, j0:j0 + tile].reshape(-1)
             p = pts[sel]
             index = _kept(p, lower, upper, valid, radius)
             a, e, l2, live = A[index], E[index], L2[index], valid[index]

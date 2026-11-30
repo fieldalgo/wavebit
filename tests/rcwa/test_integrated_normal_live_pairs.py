@@ -6,6 +6,8 @@ comparison here is ``array_equal`` against the dense evaluation they replace, wh
 the path JAX and PyTorch take and the fallback NumPy takes if its summation changes.
 """
 
+import gc
+
 import numpy as np
 import pytest
 import array_api_compat.numpy as xp
@@ -41,6 +43,26 @@ def test_tree_sum_reproduces_numpy_sum(n, dtype):
         got = inormal._tree_sum(rows, columns, values, 9, inormal._pairwise_plan(n))
         np.testing.assert_array_equal(got[0], np.sum(dense, axis=1))
         np.testing.assert_array_equal(got[1], np.sum(-(dense**2), axis=1))
+
+
+def test_tree_sum_leaves_nothing_for_the_collector():
+    """A tile's leaf sums are a megabyte on the default grid. Held in a reference cycle they
+    would stay until the collector ran, tile after tile: half a gigabyte on a supercell."""
+    plan = inormal._pairwise_plan(1000)
+    rng = np.random.default_rng(1)
+    dense = rng.standard_normal((9, 1000))
+    dense[rng.random((9, 1000)) >= 0.05] = 0
+    rows, columns = np.nonzero(dense)
+    values = dense[rows, columns][None, :]
+    enabled = gc.isenabled()
+    gc.collect()
+    gc.disable()
+    try:
+        inormal._tree_sum(rows, columns, values, 9, plan)
+        assert gc.collect() == 0
+    finally:
+        if enabled:
+            gc.enable()
 
 
 def circles(cell):
@@ -132,6 +154,20 @@ def test_live_pair_fields_are_the_dense_fields(monkeypatch, scene, grid, dtype, 
     np.testing.assert_array_equal(got, want)
     # The scene reaches the branches the live path splits apart.
     assert np.isfinite(got).all()
+
+
+@pytest.mark.parametrize("scene", ["overlapping circles", "near contact"])
+@pytest.mark.parametrize("lattice_sum", [False, True])
+def test_the_tile_does_not_enter_the_fields(monkeypatch, scene, lattice_sum):
+    """A tile decides which pairs are looked at, never how a row is summed: the two measures
+    take tiles of different sizes for speed alone."""
+    cell, shapes = SCENES[scene]
+    grid = (30, 41)
+    want = fields(cell, shapes(cell), grid, np.float64, lattice_sum=lattice_sum)
+    for tile in (5, 8, 32, 64):
+        monkeypatch.setattr(inormal, "_LATTICE_TILE" if lattice_sum else "_TILE", tile)
+        got = fields(cell, shapes(cell), grid, np.float64, lattice_sum=lattice_sum)
+        np.testing.assert_array_equal(got, want)
 
 
 def test_the_near_contact_scene_plans_a_facing_pair():
