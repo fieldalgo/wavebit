@@ -246,20 +246,9 @@ def _series_scene(cell):
     return radius, a, e, length**2, weight, e[:, 1] / length, -e[:, 0] / length
 
 
-@pytest.mark.parametrize("cell", [((1.0, 0.0), (0.0, 1.0)), ((1.0, 0.35), (0.0, 0.8))],
-                         ids=["square", "skewed"])
-@pytest.mark.parametrize("block", [None, 2000])
-def test_the_far_series_is_every_reciprocal_term(monkeypatch, cell, block):
-    """The series keeps the orders of a half plane, each standing for itself and its
-    conjugate, and takes every phase as a product of one table per lattice direction. Here it
-    is written term by term over the whole plane, complex. A small block cuts the intervals
-    and the orders into passes; the sum does not depend on the cut."""
-    if block is not None:
-        monkeypatch.setattr(inormal, "_SERIES_EAGER_BLOCK", block)
-    radius, a, e, l2, weight, nx, ny = _series_scene(cell)
-    grid = (5, 6)
-    got = inormal._far_fields(np, grid, cell, None, np.float64, radius, a, e, l2, weight, nx, ny)
-
+def _series_by_terms(cell, grid, radius, a, e, l2, weight, nx, ny):
+    """The far series written term by term over the whole reciprocal plane, complex, at the
+    samples of ``grid`` on the cell as it is spelled."""
     basis = np.array(cell)
     reciprocal = 2 * math.pi * np.linalg.inv(basis)  # rows b1, b2
     reach = inormal._SERIES_REACH / radius
@@ -276,9 +265,64 @@ def test_the_far_series_is_every_reciprocal_term(monkeypatch, cell, block):
     coefficient = gain[:, None] * (structure @ parts)
     row, column = (index.reshape(-1) for index in np.meshgrid(*map(np.arange, grid), indexing="ij"))
     points = ((column + 0.5) / grid[1])[:, None] * basis[:, 0] + ((row + 0.5) / grid[0])[:, None] * basis[:, 1]
-    want = np.real(np.exp(1j * (points @ k.T)) @ coefficient)
+    return np.real(np.exp(1j * (points @ k.T)) @ coefficient)
+
+
+@pytest.mark.parametrize("cell", [((1.0, 0.0), (0.0, 1.0)), ((1.0, 0.35), (0.0, 0.8))],
+                         ids=["square", "skewed"])
+@pytest.mark.parametrize("block", [None, 2000])
+def test_the_far_series_is_every_reciprocal_term(monkeypatch, cell, block):
+    """The series keeps the orders of a half plane, each standing for itself and its
+    conjugate, and takes every phase as a product of one table per lattice direction. Here it
+    is written term by term over the whole plane, complex. A small block cuts the intervals
+    and the orders into passes; the sum does not depend on the cut."""
+    if block is not None:
+        monkeypatch.setattr(inormal, "_SERIES_EAGER_BLOCK", block)
+    scene = _series_scene(cell)
+    grid = (5, 6)
+    got = inormal._far_fields(np, grid, cell, None, np.float64, *scene)
+    want = _series_by_terms(cell, grid, *scene)
     assert np.abs(want).max() > 1.0
     np.testing.assert_allclose(got, want, rtol=0, atol=1e-11)
+
+
+def _respelled(cell, shear):
+    """The same lattice with ``shear`` copies of the first vector added to the second."""
+    (a1x, a2x), (a1y, a2y) = cell
+    return ((a1x, a2x + shear * a1x), (a1y, a2y + shear * a1y))
+
+
+@pytest.mark.parametrize("shear", [1, 2, -3, 10])
+@pytest.mark.parametrize("grid", [(6, 6), (5, 6)], ids=["square grid", "grid not square"])
+def test_the_far_series_on_a_respelled_cell_is_the_same_series(shear, grid):
+    """A basis that is not reduced spells the same lattice. On a square grid the series is
+    summed on the reduced basis, whose grid the samples are (at other indices, and half a
+    pixel over when the shear is odd), and handed back in the caller's order; on any other
+    grid it is summed on the basis as given. Either way it is the series of the cell as
+    spelled, term by term."""
+    cell = _respelled(((1.0, 0.35), (0.0, 0.8)), shear)
+    assert b.reduction_transform(cell) == ((1, -shear), (0, 1))
+    scene = _series_scene(cell)
+    got = inormal._far_fields(np, grid, cell, None, np.float64, *scene)
+    np.testing.assert_allclose(got, _series_by_terms(cell, grid, *scene), rtol=0, atol=1e-11)
+
+
+@pytest.mark.parametrize("shear", [2, 10, -4])
+def test_two_spellings_of_a_cell_add_the_same_terms_in_the_same_order(shear):
+    """With the reduced basis and the intervals the same to the bit, an even shear puts every
+    sample on a sample of the reduced grid, and its far fields are that sample's bit for bit:
+    a painted layer answered the same on every such spelling before the lattice sum, and
+    does still. The entries here are dyadic, so the reduction is exact."""
+    cell = ((1.0, 0.25), (0.0, 0.75))
+    scene = _series_scene(cell)
+    count = 8
+    own = inormal._far_fields(np, (count, count), cell, None, np.float64, *scene)
+    spelled = inormal._far_fields(np, (count, count), _respelled(cell, shear), None, np.float64, *scene)
+    row, column = np.meshgrid(np.arange(count), np.arange(count), indexing="ij")
+    there = (column + shear * row + shear // 2) % count
+    np.testing.assert_array_equal(
+        spelled.reshape(count, count, 4), own.reshape(count, count, 4)[row, there]
+    )
 
 
 @pytest.mark.parametrize("scene", sorted(SCENES))
