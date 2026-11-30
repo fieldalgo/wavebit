@@ -263,6 +263,16 @@ def _far_fields(xp, grid, lattice, transform, dtype, radius, a, e, l2, weight, n
     ``exp(i k.p)``, and there ``k.p`` is ``2 pi`` times a rational number, so the phases are
     exact constants and the series is two matrix products.
 
+    The series is summed on the reduced basis wherever the samples allow it. A basis that is
+    not reduced is the reduced one times an integer ``T`` of determinant ``+-1``, so on a
+    square grid its samples are the reduced basis's own grid, each sample at another index
+    and all of them half a pixel over along a direction whose column of ``T`` sums to an even
+    number: the fields are computed there and handed back in the caller's order. One lattice
+    spelled two ways then gets the same terms added in the same order, so its fields are the
+    same to the bit wherever its segments and samples are, as they were on the compact
+    measure; and the orders are the reduced basis's rectangle, not one stretched along the
+    spelling. A grid that is not square has no such map and is summed on the basis as given.
+
     The orders are a fixed rectangle that holds every ``k`` with ``|k| * radius <=
     _SERIES_REACH`` on any cell with this reduction: ``k.a1 = 2 pi m1`` bounds ``|m1|`` by
     ``|k| |a1| / 2 pi``, ``a1`` is an integer combination of the reduced vectors, and the
@@ -280,10 +290,22 @@ def _far_fields(xp, grid, lattice, transform, dtype, radius, a, e, l2, weight, n
     from wavebit.lattice import reduction_transform
 
     rows, columns = grid
+    (t00, t01), (t10, t11) = reduction_transform(lattice) if transform is None else transform
+    onto, half_rows, half_columns = None, 1, 1
+    if rows == columns and (t00, t01, t10, t11) != (1, 0, 0, 1):
+        # The caller's sample (r, c) sits at ((2 C + h1) / 2N, (2 R + h2) / 2N) of the reduced
+        # cell, with (C, R) an integer map of (c, r) that is one to one modulo N.
+        sign = t00 * t11 - t01 * t10
+        c, r = np.meshgrid(np.arange(columns), np.arange(rows))
+        along_1 = sign * (t11 * (2 * c + 1) - t01 * (2 * r + 1))
+        along_2 = sign * (t00 * (2 * r + 1) - t10 * (2 * c + 1))
+        half_columns, half_rows = (t11 + t01) % 2, (t00 + t10) % 2
+        onto = (((along_2 - half_rows) // 2) % rows) * columns + ((along_1 - half_columns) // 2) % columns
+        lattice = b.reduced_basis(lattice, ((t00, t01), (t10, t11)))
+        t00, t01, t10, t11 = 1, 0, 0, 1
     a1x, a2x = (xp.asarray(lattice[0][j], dtype=dtype) for j in range(2))
     a1y, a2y = (xp.asarray(lattice[1][j], dtype=dtype) for j in range(2))
     det = a1x * a2y - a2x * a1y
-    (t00, t01), (t10, t11) = reduction_transform(lattice) if transform is None else transform
     reach = _SERIES_REACH / (math.pi * _NEAR_FRACTION)
     k1 = int(math.ceil(reach * (abs(t11) + abs(t10))))
     k2 = int(math.ceil(reach * (abs(t01) + abs(t00))))
@@ -359,18 +381,21 @@ def _far_fields(xp, grid, lattice, transform, dtype, radius, a, e, l2, weight, n
     real = xp.permute_dims(gain[:, :, None] * real, (2, 0, 1))
     imaginary = xp.permute_dims(gain[:, :, None] * imaginary, (2, 0, 1))
 
-    def phases(orders, count):
-        # 2 pi m (i + 1/2) / count, reduced exactly before the cosine.
-        turns = (orders[None, :] * (2 * np.arange(count)[:, None] + 1)) % (2 * count)
+    def phases(orders, count, half):
+        # 2 pi m (i + half/2) / count, reduced exactly before the cosine.
+        turns = (orders[None, :] * (2 * np.arange(count)[:, None] + half)) % (2 * count)
         angle = math.pi * turns / count
         return xp.asarray(np.cos(angle), dtype=dtype), xp.asarray(np.sin(angle), dtype=dtype)
 
-    cos1, sin1 = phases(order1, columns)
-    cos2, sin2 = phases(order2, rows)
+    cos1, sin1 = phases(order1, columns, half_columns)
+    cos2, sin2 = phases(order2, rows, half_rows)
     along_c = xp.matmul(real, cos1.T) - xp.matmul(imaginary, sin1.T)
     along_s = xp.matmul(real, sin1.T) + xp.matmul(imaginary, cos1.T)
     fields = xp.matmul(cos2, along_c) - xp.matmul(sin2, along_s)
-    return xp.reshape(xp.permute_dims(fields, (1, 2, 0)), (rows * columns, 4))
+    fields = xp.reshape(xp.permute_dims(fields, (1, 2, 0)), (rows * columns, 4))
+    if onto is not None:
+        fields = xp.take(fields, xp.asarray(onto.reshape(-1), dtype=xp.int64), axis=0)
+    return fields
 
 
 def _smootherstep(xp, x):
