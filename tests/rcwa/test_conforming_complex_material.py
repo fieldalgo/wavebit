@@ -186,7 +186,13 @@ def test_collapsed_interval_complex_material_disappears_from_full_field_and_ener
     differentiate = jax.jit(jax.value_and_grad(objective))
     for middle in (1., 1.7+3j, 27.-2j):
         actual = model.coefficients(17., dict(seams=[31., 31.], values=[values[0], middle, values[1]]))[0]
-        np.testing.assert_allclose(actual, reference, atol=4e-12, rtol=0)
+        # The cell changes material seam by seam, so the zero-width interval's entry into
+        # and exit from `middle` cancel only to rounding, which grows with the middle's
+        # contrast and is scattered by the platform: moving middle = 1 by single ulps gives
+        # 1.2e-12 to 6.7e-12, and 60 draws within 1 % of it reach 8.4e-12 (Linux x86-64).
+        # A real interval of width w moves these coefficients by about 1.1e-2*w, so this
+        # bound still catches any interval wider than about 2e-9.
+        np.testing.assert_allclose(actual, reference, atol=2e-11, rtol=0)
         value, derivative = differentiate(jnp.array([np.real(middle), np.imag(middle)]))
         assert value == pytest.approx(np.sum(weights*(reference.real+.37*reference.imag)), abs=3e-10)
         np.testing.assert_allclose(derivative, 0., atol=3e-10, rtol=0)
