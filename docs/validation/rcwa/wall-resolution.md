@@ -441,5 +441,5 @@ The misses are of two kinds: a derivative that is zero against a difference that
 - An independent implementation of the stretched solve or the matched mesh: none was found to compare with at the same truncation.
 - Layers with more than four walls along an axis; four walls on a substrate; orders above 20 on layers with three or more walls; why the frame's field error at order 12 is larger than the bars', and which side holds the 2.0 to 3.5% left at order 20.
 - A second mesh level for five of the seven references.
-- A derivative with respect to the cell, an angle or a circle's geometry, which is refused; with respect to a rectangle that crosses the cell's edge; `phi` as a variable; orders above 5 under a derivative; fields under `jax.jit` or `jax.vmap`, which are refused.
+- A derivative with respect to the cell, an angle or a circle's geometry, which is refused; with respect to a rectangle that crosses the cell's edge, beyond the three cells above (the centre x of the one across a corner had no stable difference); `phi` as a variable; orders above 5 under a derivative; fields under `jax.jit` or `jax.vmap`, which are refused.
 - Spurious modes at slopes below 0.005 or orders above 16; wavelength features narrower than about 4 nm; the cause of the three warnings above.
