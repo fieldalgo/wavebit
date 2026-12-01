@@ -37,7 +37,7 @@ A few rules cover the whole surface and are worth stating once:
   is the declaration's own constructor; *at check* means `rcwa.check` reports it and
   `rcwa.prepare` and `rcwa.run` raise it; *at prepare* and *at run* mean nothing earlier sees
   it.
-* **Every material is a material model** -- `Material`, `ConductiveMaterial`,
+* **Every material is a material model** -- `Material`, `ConductiveMaterial`, `Bruggeman`,
   `DispersiveMaterial` or `TabulatedMaterial` -- never a bare number. Its `epsilon` is a
   relative permittivity, not a refractive index (`eps_from_refractive_index` converts), and a
   bare `3.5` is refused at check with `material.type` rather than read as either.
@@ -79,7 +79,7 @@ gives the unit square.
 
 | Field | Default | Accepts | Refuses |
 | --- | --- | --- | --- |
-| `layers` | `()` | a tuple of `rcwa.Layer`, **bottom to top**; the bottom interface is `z = 0`. An empty stack is one interface | anything but `Layer`s: `stack.layers`, at construction; raster layers beside region layers: `rcwa.mixed_layer_encoding`, at check |
+| `layers` | `()` | a tuple of `rcwa.Layer` and `rcwa.ProfiledLayer`, **bottom to top**; the bottom interface is `z = 0`. An empty stack is one interface | anything else: `stack.layers`, at construction; a raster layer beside a `ProfiledLayer`: `layer.profile_raster`, at check; raster layers beside region layers: `rcwa.mixed_layer_encoding`, at check |
 | `top` | `Material(epsilon=1.)` | the material model of the upper half-space. A passive double negative (`Re(eps) < 0`, `Re(mu) < 0`) is solved on either side, lit or not; see [negative-index media](../theory/rcwa/negative-index-media.md) | a bare number: `material.type`; an active double negative that propagates (`Re(eps*mu) > 0`, and `Im(eps) < 0` or `Im(mu) < 0`): `rcwa.invalid`, both at check |
 | `bottom` | `Material(epsilon=1.)` | the lower half-space, read the same way | as `top` |
 | `period` | `(1., 1.)` when `lattice` is not given | `(Lx, Ly)`: two positive, finite, real lengths. The axis-aligned spelling of the cell | beside `lattice`: `stack.cell_ambiguous`, at construction; a scalar, a `dict` or a length that is not positive: `stack.period`, at check |
@@ -101,12 +101,23 @@ A layer is either painted with regions over a background or sampled as a raster,
 | `epsilon` | `None` | a sampled relative-permittivity raster of shape `(Ny, Nx)`, complex allowed; one row is a 1D grating, and `(Ny, Nx, 3, 3)` holds a tensor per pixel. Every raster layer of a stack has the same shape | `Material` objects inside the array, or raster layers of different shapes: `rcwa.invalid`, at check; any other shape (a 1D, 3D, empty or 0-d array, or `(Ny, Nx, 2, 2)`): `layer.raster_shape`, with the expected and actual shape, at check; a NaN or infinite sample: `problem.nonfinite`, at check; a zero `eps_zz` in any pixel, or one whose reciprocal overflows the run's precision (also for a background or region material): `rcwa.zero_permittivity`, at check |
 | `mu` | `None` | the relative-permeability raster beside `epsilon`, the same shape. On a region layer a permeability belongs to each `Material` | without `epsilon`: `layer.mu_without_raster`, at construction; a shape other than `(Ny, Nx)` or `(Ny, Nx, 3, 3)`, or another `(Ny, Nx)` than `epsilon`'s (either may hold a tensor per pixel): `layer.raster_shape`, at `stack.layers[i].mu`, at check |
 
+### `rcwa.ProfiledLayer`
+
+A layer whose cross-section changes with height, sliced by Wavebit: see
+[profiled layers](../guide/rcwa/profiled-layers.md). It has no raster form.
+
+| Field | Default | Accepts | Refuses |
+| --- | --- | --- | --- |
+| `thickness` | required | as on `rcwa.Layer` | as on `rcwa.Layer` |
+| `background` | `Material(epsilon=1.)` | as on `rcwa.Layer`, or an `rcwa.Graded` material that changes with height | as on `rcwa.Layer` |
+| `regions` | `()` | a tuple of `rcwa.Region`, painted in order; any of them may hold a `Trapezoid`, `Loft` or `Profile`, and a `Graded` material | anything but `Region`s: `layer.regions`, at construction; a shape that does not fit the layer: `shape.profile`, at prepare |
+
 ### `rcwa.Region`
 
 | Field | Default | Accepts | Refuses |
 | --- | --- | --- | --- |
-| `geometry` | required | an `rcwa.Rectangle`, `rcwa.Circle`, `rcwa.Ellipse` or `rcwa.Polygon` | anything else, a recipe `dict` included: `shape.type`, at construction |
-| `material` | required | a material model, scalar or tensor | a bare number: `material.type`, at check |
+| `geometry` | required | an `rcwa.Rectangle`, `rcwa.Circle`, `rcwa.Ellipse` or `rcwa.Polygon`; in an `rcwa.ProfiledLayer` also an `rcwa.Trapezoid`, `rcwa.Loft` or `rcwa.Profile` | anything else, a recipe `dict` included: `shape.type`, at construction; a `Trapezoid`, `Loft` or `Profile` in an `rcwa.Layer`: `layer.profile_geometry`, at construction |
+| `material` | required | a material model, scalar or tensor; in an `rcwa.ProfiledLayer` also an `rcwa.Graded` | a bare number: `material.type`, at check; a `Graded` material in an `rcwa.Layer`: `layer.profile_material`, at construction |
 
 ### The geometries
 
@@ -124,6 +135,36 @@ refused at prepare with `rcwa.invalid`.
 | `rcwa.Ellipse` | `radii` | required | principal semi-axes `(rx, ry)` | not two components: `shape.dimension`; a complex or string entry: `shape.value` |
 | | `center`, `angle` | `(0., 0.)`, `0.` | as on `Rectangle` | as on `Rectangle` |
 | `rcwa.Polygon` | `vertices` | required | `N >= 3` pairs `(x, y)`, or an `(N, 2)` array, in order around the boundary; either winding | fewer than three: `shape.vertices`; an outline that is not simple (a zero-length edge, two edges crossing or touching): `shape.outline`, both at construction; under `factorization='li'` or `nvf_projector='circular'`, or with a tensor material: `rcwa.unsupported`, at check |
+
+The three shapes below change with the height `z`, measured up from the layer's bottom face, and
+are taken by an `rcwa.ProfiledLayer` only.
+
+| Declaration | Field | Default | Accepts | Refuses |
+| --- | --- | --- | --- | --- |
+| `rcwa.Trapezoid` | `cd` | required | the line's width at the height `cd_at` names, on the straight walls | not positive: `shape.profile`; complex or a string: `shape.value`, both at construction |
+| | `swa` | `pi/2` | the sidewall angle in radians, between the base and the wall inside the material: `pi/2` vertical, less a taper, more an undercut; or a `(left, right)` pair | outside `(0, pi)`: `shape.profile`; a sequence not of two: `shape.dimension`, both at construction |
+| | `top_rounding`, `footing` | `0.`, `0.` | radii of the convex arc at each top corner and of the concave fillet at each foot | negative: `shape.profile`, at construction; too large for the layer, or walls that meet inside it: `shape.profile`, at prepare |
+| | `center` | `0.` | `x` of the width's midpoint, from the cell centre | complex or a string: `shape.value` |
+| | `cd_at` | `'bottom'` | `'bottom'`, `'middle'` or `'top'` | anything else: `shape.profile` |
+| `rcwa.Loft` | `bottom`, `top` | required | two outlines as `Polygon` takes them, with the same number of vertices, matched in order; linear between them | a vertex count that differs: `shape.vertices`; an outline `Polygon` refuses: as `Polygon`, all at construction |
+| `rcwa.Profile` | `section` | required | a callable `z -> vertices`, the same number of vertices at every height | not callable: `shape.profile`, at construction; saving the problem as a job: `job.encoding` |
+
+A `Trapezoid` spans the cell along `y` and needs `Stack(period=...)`; with `lattice` it is
+refused at prepare with `shape.profile_cell`.
+
+### `rcwa.Graded`
+
+A material that changes with height, for the background or a region of an `rcwa.ProfiledLayer`:
+see [materials that change with height](../guide/rcwa/profiled-layers.md#materials-that-change-with-height).
+
+| Field | Default | Accepts | Refuses |
+| --- | --- | --- | --- |
+| `material` | required | a callable returning a material model at a height: `z` from the layer's bottom face, or `u = z / thickness` with `relative=True` | not callable: `material.graded`, at construction; in an `rcwa.Layer`: `layer.profile_material`; as a half-space: `stack.graded_half_space`, both at construction; saving the problem as a job: `job.encoding` |
+| `relative` | `False` | a `bool` | anything else: `material.graded` |
+
+`rcwa.Graded.interface(below, above, fraction=None)` builds a relative grading whose material at
+`u` is `wavebit.materials.Bruggeman(host=below, inclusion=above, fraction=fraction(u))`, with
+`fraction` defaulting to `u`.
 
 `factorization='li'` builds axis-aligned rectangles only; any other region under it is refused at
 check with `rcwa.unsupported`.
@@ -213,11 +254,22 @@ than ignored.
 | `nvf_projector` | `None`: `'linear'` | raster and shape NVF: `'linear'` or `'circular'`; independent of incident polarization | anything else: `numerics.choice`; set without `'nvf'`, or `'circular'` on a polygon: `rcwa.unsupported`, at check |
 | `shape_nvf_grid_size` | `None`: `max(1024, 4*Mu + 1, 4*Mv + 1)`; `resolved` reports `None` on a raster and under `'li'` or `'laurent'`, and otherwise the grid, default or explicit. That includes a stack whose layers have no regions: it resolves to `'nvf'` and reports the grid, though with no interface to sample the answer does not depend on it | shape NVF only: projector sampling points per cell axis, a positive `int`; `128` means a 128×128 grid. Also accepted on a stack of layers without regions, where it does not change the answer | not a positive `int`: `numerics.grid`, at construction; below `max(4*Mu + 1, 4*Mv + 1)` on a stack with a region layer, scalar or tensor material alike: it runs, with a `numerics.grid` warning in the report of `check` and `prepare` and `rcwa.diagnostics.ShapeGridWarning` from `prepare` and `run` (see that class for the measured error; the grid controls accuracy only, and `max(4*Mu + 1, 4*Mv + 1)` is not an accuracy bound); a stack of layers without regions reads no grid and does not warn; set on a raster or under `'li'` or `'laurent'`: `rcwa.unsupported`, at check |
 | `li_nesting` | `None`: `'fixed'` | Li only: the order Li's rules are nested in. `'fixed'` (`v` inside `u` for every slot) or `'symmetric'` (each slot's inverse-rule axis inside -- covariant under swapping x and y). Read on rasters and on axis-aligned rectangles | anything else: `numerics.choice`; set under `'nvf'` or `'laurent'`, or `'symmetric'` on a tensor material (tensor Li builds `'fixed'` only): `rcwa.unsupported`, at check |
-| `shape_normal_method` | `None`: `'per_shape'` | regions under `'nvf'` with the linear projector only: which normal field a layer of regions builds. `'per_shape'` builds a layer of disjoint rectangles, circles and ellipses shape by shape in closed form, and a layer the painting resolves (regions overlapping by more than `1e-6` of the period, or any polygon) from the interfaces it leaves. `'interfaces'` builds every layer of regions from its interfaces, so tiles and a painting of one structure answer alike and nothing steps where regions start to overlap. Experimental: a run that uses it emits `ExperimentalWarning`; it steps where two regions come into contact, and a layer of circles or ellipses costs far more. See [Boundary modeling](../guide/rcwa/boundary-modeling.md#one-normal-field-for-every-layer-of-regions-experimental) | anything else: `numerics.choice`, at construction; set on a raster, under `'li'` or `'laurent'`, with `nvf_projector='circular'`, or with a tensor material: `rcwa.unsupported`, at check |
+| `shape_normal_method` | `None`: `'per_shape'` | regions under `'nvf'` with the linear projector only: which normal field a layer of regions builds. `'per_shape'` builds a layer of disjoint rectangles, circles and ellipses shape by shape in closed form, and a layer the painting resolves (regions overlapping by more than `1e-6` of the period, or any polygon) from the interfaces it leaves and all their periodic images. `'interfaces'` builds every layer of regions that way, so tiles and a painting of one structure answer alike, nothing steps where regions start to overlap, and the cell the structure is written in enters only through the sample grid. A painted layer answers alike under the two values. Experimental: a run that uses it emits `ExperimentalWarning`; it is not shown to be more accurate than the default at a given order, and a layer of circles or ellipses costs far more. See [Boundary modeling](../guide/rcwa/boundary-modeling.md#one-normal-field-for-every-layer-of-regions-experimental) | anything else: `numerics.choice`, at construction; set on a raster, under `'li'` or `'laurent'`, with `nvf_projector='circular'`, or with a tensor material: `rcwa.unsupported`, at check |
 | `detuning` | `None`: the requested point, exactly | a positive relative step. Where the requested point is numerically singular (an order on a light line), the solve is retried that far off -- the wavelength first, then the angle -- and `result.diagnostics['effective_wavelengths']` records what was solved | `0`, `True`, or a value that is negative or not finite: `numerics.detuning`, at construction; under `jax.jit` or `jax.vmap` (eager `jax.grad` runs it as PyTorch does): `prepared.detuning_transform`; with a coherent source: `rcwa.coherent_detuning`, at check |
 | `half_space_merge_tolerance` | `0.0`: bit-identical materials only | how near a layer's material must be to the half-space beside it to be merged into it, a relative tolerance in `[0, 1)`. `0` merges only a layer whose every permittivity and permeability value is the half-space's bit for bit, and only at a complex in-plane wavevector, where solving it as a layer can be O(1) wrong, or on the 2D path at an exact graze of that half-space, where the layer cannot be solved; other real angles keep their bits. A positive value takes a material within it **to be** the half-space's, at every angle, and the answer is that snapped scene's; `result.diagnostics['half_space_merge']` names the layers. See [connecting algorithms §10](../theory/rcwa/connecting-algorithms.md#10-etms-labels-at-a-complex-in-plane-wavevector) | negative, not below 1, or not finite: `numerics.half_space_merge_tolerance`, at construction; positive with a coherent source: `rcwa.coherent_half_space_merge`, at check; positive with an `IncidentOrders`, with a material that `jax.jit` or `jax.vmap` traces, or with a material derivative: refused at run, since the merge is decided from concrete materials (a traced angle alone is fine, and so are materials written as constants inside the jitted function) |
 | `exceptional_points` | `'rebuild'` | `'rebuild'`: layers at and near an exceptional point are rebuilt in a regular basis, or warn (eager) / answer NaN (traced) where they cannot be. `'off'`: an advanced choice that skips the detection, rebuilds and screens on every path (second-order and first-order 2D, 1D conical, coherent sources), eagerly and traced -- faster, mostly under `jax.jit`, but at and near an exceptional point the answer can be wrong with no warning. Away from one the answer agrees to rounding. See {ref}`exceptional points §7 <ep-handling-off>` | anything else: `numerics.choice`, at construction |
-| `wall_resolution` | `None`: the cell's own coordinates | the slope of the solve's coordinates at the walls of axis-aligned rectangles, or of one circle or axis-aligned ellipse, a number in `(0, 1]`: `0.02` (recommended) places the coordinate lines fifty times more densely at every wall. A circle or an ellipse is solved in coordinates matched to it. Experimental: a solve that uses it emits `ExperimentalWarning`. With it an evanescent order's amplitude is reported as 0, and boundary fields and the scattering matrix are not available. See [Resolving walls with stretched coordinates](../guide/rcwa/wall-resolution.md) | a value outside `(0, 1]`: `numerics.wall_resolution`, at construction; anything but axis-aligned rectangles, or one circle or axis-aligned ellipse (the same in every patterned layer, with room to the cell's edge), under `factorization='li'` on `'smm'` with the second-order formulation, isotropic non-magnetic materials, lossless dielectric half-spaces and one plane wave: `rcwa.unsupported`, at check; `jax.jit`, `jax.vmap` and gradients |
+| `wall_resolution` | `None`: the cell's own coordinates | the slope of the solve's coordinates at the walls of axis-aligned rectangles, or of one circle or axis-aligned ellipse, a number in `(0, 1]`: `0.02` (recommended) places the coordinate lines fifty times more densely at every wall. A circle or an ellipse is solved in coordinates matched to it. With it an evanescent order's amplitude is reported as 0, and boundary fields and the scattering matrix are not available. See [Resolving walls with stretched coordinates](../guide/rcwa/wall-resolution.md) | a value outside `(0, 1]`: `numerics.wall_resolution`, at construction; anything but axis-aligned rectangles, or one circle or axis-aligned ellipse (the same in every patterned layer, with room to the cell's edge), under `factorization='li'` on `'smm'` with the second-order formulation, isotropic non-magnetic materials, lossless dielectric half-spaces and one plane wave: `rcwa.unsupported`, at check; `jax.jit`, `jax.vmap` and gradients |
+| `slicing` | `None`, read as `rcwa.Slicing()` | an `rcwa.Slicing`: how every `rcwa.ProfiledLayer` is cut into slices along `z`, and when the staircase error is estimated. Read only by a stack holding a `ProfiledLayer`. See [profiled layers](../guide/rcwa/profiled-layers.md#how-the-layer-is-sliced) | anything else: `numerics.slicing`, at construction |
+
+### `rcwa.Slicing`
+
+| Field | Default | Accepts | Refuses |
+| --- | --- | --- | --- |
+| `count` | `'auto'` | slices per profiled layer, a positive `int`, or `'auto'`: double from `min_count` until the estimated staircase error is at most `tolerance` | anything else: `numerics.slicing`, at construction; `'auto'` on a problem without diffraction outputs: `numerics.slicing`, at prepare |
+| `rule` | `'arclength'` | `'arclength'` (equal steps of the sidewall's arc length) or `'uniform'` (equal thicknesses) | anything else: `numerics.slicing` |
+| `tolerance` | `1e-4` | a positive number: the largest estimated change of any efficiency from finer slicing | not positive or not finite: `numerics.slicing` |
+| `min_count`, `max_count` | `4`, `64` | positive `int`s, `max_count >= min_count`. Reaching `max_count` short of `tolerance` emits `rcwa.diagnostics.SlicingWarning` | otherwise: `numerics.slicing` |
+| `estimate` | `'prepare'` | `'prepare'`, `'run'` (also every run, from half the slices) or `None` | anything else: `numerics.slicing` |
 
 ### NVF names changed on 2026-09-21
 
@@ -255,7 +307,7 @@ is how a `wavebit.Job` carries them. It is validated when a run uses it, not whe
 
 | Field | Default | Accepts | Refuses |
 | --- | --- | --- | --- |
-| `backend` | `'numpy'` | `'numpy'`, `'jax'` or `'torch'`, exactly, or a `wavebit.Backend` member | anything else (`'JAX'`, `1`): `execution.backend`; an extra that is not installed: `execution.backend_unavailable`; in `rcwa`, under `'numpy'` or `'jax'`, a PyTorch tensor that PyTorch differentiates (`requires_grad`, or a forward-mode or `torch.func` tangent) anywhere in the problem: `execution.backend_autodiff`, at check, with the field's path (a tensor that needs no grad is read as a number) |
+| `backend` | `'numpy'` | `'numpy'`, `'jax'` or `'torch'`, exactly, or a `wavebit.Backend` member | anything else (`'JAX'`, `1`): `execution.backend`; an extra that is not installed: `execution.backend_unavailable`; loaded `jax` or `jaxlib` below 0.11.1: `execution.jax_version` (upgrade both and restart Python); in `rcwa`, under `'numpy'` or `'jax'`, a PyTorch tensor that PyTorch differentiates (`requires_grad`, or a forward-mode or `torch.func` tangent) anywhere in the problem: `execution.backend_autodiff`, at check, with the field's path (a tensor that needs no grad is read as a number) |
 | `device` | `'cpu'` | a string: `'cpu'`; on PyTorch also `'cpu:0'` (its one CPU device; `'cpu:N'` for N > 0 is a device that is not present), `'cuda'` or `'cuda:N'`; on JAX also `'gpu'` or `'tpu'`, optionally with `:N` | not a string (`0`): `execution.device`; NumPy off the CPU, PyTorch's `'mps'` or JAX's `'cuda'`: `execution.device`; a device that is not present: `execution.device_unavailable` |
 | `precision` | `'double'` | `'double'` (complex128) or `'single'` (complex64) | anything else: `execution.precision`; JAX `'double'` before `jax.config.update("jax_enable_x64", True)`: `execution.jax_x64` |
 
@@ -351,23 +403,23 @@ new one. `observation.amplitude_units` refuses a unit label other than the one i
 | `decay_check` | `decay_check.threshold`, `decay_check.window_seconds` | `fdtd.native`, `fdtd.periodic` |
 | `dispersion` | `dispersion.poles` | `fdtd.periodic` |
 | `excitation` | `excitation.sources` | `rcwa`, `fdtd.periodic` |
-| `execution` | `execution.backend`, `execution.backend_unavailable`, `execution.device`, `execution.device_unavailable`, `execution.precision`, `execution.jax_x64`, `execution.backend_autodiff` (`rcwa`); `execution.cuda_scope` (outside the qualified FDTD CUDA route) | every solver; `fdtd` |
+| `execution` | `execution.backend`, `execution.backend_unavailable`, `execution.device`, `execution.device_unavailable`, `execution.precision`, `execution.jax_version`, `execution.jax_x64`, `execution.backend_autodiff` (`rcwa`); `execution.cuda_scope` (outside the qualified FDTD CUDA route) | every solver; `fdtd` |
 | `experimental` | `experimental.orders` | `rcwa.experimental` |
 | `fdtd` | `fdtd.invalid` (also a `Domain`, `Plane` or `TimeSeriesMonitor` name or component its constructor refuses), `fdtd.unsupported`, `fdtd.padding_continuation`, `fdtd.torch_transform` (a Torch run under `torch.func.vmap`, `jacfwd` or `hessian`, or a checkpointed one under `jacrev`) | `fdtd` |
 | `field` | `field.coordinates`, `field.side`, `field.part` (`result.boundary_fields`), `field.reconstruction` | `rcwa` |
 | `geometry` | `geometry.cell_snapped` (a warning) | `fdtd` |
 | `initial` | `initial.type` | `fdtd` |
 | `job`, `record` | `job.encoding` (also a saved declaration or material table its constructor refuses), `job.schema`, `record.format` | `wavebit.Job`, run records |
-| `layer` | `layer.ambiguous`, `layer.mu_without_raster`, `layer.raster_shape`, `layer.regions`, `layer.thickness` | `rcwa` |
-| `material` | `material.type`; `material.scalar`, `material.shape`, `material.poles`, `material.wavelength_range`, `material.unknown_field` (`material.scalar`, `material.shape` and `material.poles` at construction; see [the materials guide](../guide/common/materials.md)); `material.engine_model`, `material.causal_model`, `material.pole_type`, `material.fdtd` (lowering a material to time domain) | `rcwa`, `fdtd.periodic`; `wavebit.materials`; `fdtd` |
+| `layer` | `layer.ambiguous`, `layer.mu_without_raster`, `layer.raster_shape`, `layer.regions`, `layer.thickness`, `layer.profile_raster`, `layer.profile_geometry`, `layer.profile_material` | `rcwa` |
+| `material` | `material.type`; `material.scalar`, `material.shape`, `material.poles`, `material.wavelength_range`, `material.unknown_field`, `material.fraction`, `material.mixture`, `material.graded` (`material.scalar`, `material.shape` and `material.poles` at construction; see [the materials guide](../guide/common/materials.md)); `material.engine_model`, `material.causal_model`, `material.pole_type`, `material.fdtd` (lowering a material to time domain) | `rcwa`, `fdtd.periodic`; `wavebit.materials`; `fdtd` |
 | `medium` | `medium.poles` | `fdtd.native` |
 | `migration` | `migration.shape`, `migration.shape_fields`, `migration.layer_fields`, `migration.layer_mu`, `migration.solver` | `wavebit.migration` |
 | `monitor` | `monitor.type`, `monitor.geometry`, `monitor.plane`, `monitor.plane_span`, `monitor.extent`, `monitor.outside_domain`, `monitor.source`, `monitor.orders` (`monitor.geometry` also a `TimeSeriesMonitor(at=...)` that is not a point) | `fdtd` |
 | `native` | `native.invalid`, `native.unsupported` | `fdtd.native` |
-| `numerics` | `numerics.type`, `numerics.choice`, `numerics.orders`, `numerics.grid`, `numerics.detuning`, `numerics.half_space_merge_tolerance`, `numerics.unavailable` (an option whose optional dependency is not installed) | `rcwa` (`numerics.type`, `numerics.choice` and `numerics.orders` also FDTD) |
+| `numerics` | `numerics.type`, `numerics.choice`, `numerics.orders`, `numerics.grid`, `numerics.detuning`, `numerics.half_space_merge_tolerance`, `numerics.slicing`, `numerics.unavailable` (an option whose optional dependency is not installed) | `rcwa` (`numerics.type`, `numerics.choice` and `numerics.orders` also FDTD) |
 | `numerics` (FDTD) | `numerics.absorber` (also a `PML(reference_media=...)` that is not a mapping; a `ConductiveAbsorber(cells=...)` it refuses, at `numerics.absorber.cells`; and, at `numerics.absorber`, a smoothed structure whose support reaches into a `ConductiveAbsorber` outside the scope its coupling admits, at `check`, `prepare`, `run` and `Prepared.validate` alike), `numerics.absorber_reflection` (a warning), `numerics.checkpoint_steps`, `numerics.checkpoint_scope`, `numerics.discretization`, `numerics.duration`, `numerics.geometry_ranges`, `numerics.junction`, `numerics.memory_bound`, `numerics.stopping`; `numerics.time_step_seconds`; `numerics.spacing`, `numerics.duration_seconds`, `numerics.transverse_spacing`, `numerics.reference_scope` | `fdtd`; `fdtd.native`; `fdtd.periodic` |
 | `observation` | `observation.empty`, `observation.order_labels`, `observation.shape`, `observation.wavelength_axis`; `observation.amplitude_units`, `observation.reference_key` | `wavebit.DiffractionOrders`, `wavebit.RawDiffractionSpectrum`; the same, and their one-order records `wavebit.observations.DiffractionOrder` and `RawDiffractionOrder` |
-| `operators` | `operators.type`, `operators.shape`, `operators.slots`, `operators.spectral_shape`, `operators.source_groups`, `operators.detuning`, `operators.execution`, `operators.physical_contract`, `operators.physical_transform` | `rcwa.operators` |
+| `operators` | `operators.type`, `operators.shape`, `operators.slots`, `operators.spectral_shape`, `operators.source_groups`, `operators.profiled_layer`, `operators.detuning`, `operators.execution`, `operators.physical_contract`, `operators.physical_transform` | `rcwa.operators` |
 | `outputs` | `outputs.boolean`, `outputs.unavailable`, `outputs.power_region` (a coherent-source `power_region` that is not `'cell'`, `'infinite'` or a rectangle with positive widths; `None` across several Bloch sectors; a `GaussianBeam` or an isolated `ElectricDipole` without a finite rectangle `power_region`) | `rcwa` |
 | `periodic` | `periodic.invalid`, `periodic.unsupported` | `fdtd.periodic` |
 | `prepared` | `prepared.structure`; `prepared.static_input`, `prepared.dependencies`, `prepared.pml_wavelength`; `prepared.topology`, `prepared.host_topology`, `prepared.host_topology_scope`, `prepared.source_grouping`, `prepared.detuning_transform`, `prepared.shape_topology`, `prepared.rectilinear_topology`, and the runtime guards `prepared.finite_inputs` (a live value that is NaN or infinite; its path names the field when the value can be read), `prepared.positive_wavelength`, `prepared.nonnegative_thickness`, `prepared.nonzero_polarization`, `prepared.raster_partition` | every solver; `fdtd`; `rcwa` |
@@ -375,11 +427,11 @@ new one. `observation.amplitude_units` refuses a unit label other than the one i
 | `pulse` | `pulse.frequency_sigma_hz` | `fdtd.periodic` |
 | `rcwa` | `rcwa.invalid`, `rcwa.unsupported`, `rcwa.singular`, `rcwa.nonfinite`, `rcwa.host_geometry`, `rcwa.mixed_layer_encoding`, `rcwa.raster_partition_transform`, `rcwa.scattering_algorithm`, `rcwa.coherent_detuning`, `rcwa.coherent_diffraction`, `rcwa.coherent_half_space_merge`, `rcwa.coherent_scattering`, `rcwa.coherent_transform` | `rcwa` |
 | `scene` | `scene.type`, `scene.structure_name`, `scene.structure_name_duplicate` | `fdtd` |
-| `shape` | `shape.type`, `shape.dimension`, `shape.value`, `shape.outline`, `shape.vertices` | `rcwa`, `fdtd` (`shape.type`; `shape.dimension` for a `SnappedSlab` span or `SnappedBox` size its constructor refuses) |
+| `shape` | `shape.type`, `shape.dimension`, `shape.value`, `shape.outline`, `shape.vertices`, `shape.profile`, `shape.profile_cell` | `rcwa`, `fdtd` (`shape.type`; `shape.dimension` for a `SnappedSlab` span or `SnappedBox` size its constructor refuses) |
 | `snapshots` | `snapshots.every`, `snapshots.components`, `snapshots.slices` | `fdtd.native`, `fdtd.periodic` |
 | `source` | `source.type`, `source.name`, `source.name_duplicate`, `source.pulse`, `source.plane`, `source.plane_span`, `source.box`, `source.outside_domain`, `source.waveform_range`; `source.amplitude`, `source.direction`, `source.polarization_value`; `source.side`, `source.repetition`, `source.dimension`, `source.direction_ambiguous`, `source.polarization`, `source.polarization_shape`, `source.weights`, `source.weights_duplicate`, `source.angular_spectrum_extent`, `source.host_layer` (an `ElectricDipole` in a layer that is not one material) | `fdtd`; `rcwa` and `fdtd.periodic`; `rcwa` |
-| `stack` | `stack.layers`, `stack.period`, `stack.cell_ambiguous`, `stack.mixed_layer_encoding` | `rcwa`, `fdtd.periodic` |
-| `structure` | `structure.component` (`None` on a scalar layer, one xyz pair such as `'xy'` on a tensor one), `structure.concrete`, `structure.layer`, `structure.nonfinite`, `structure.quantity`, `structure.samples`, `structure.wavelength` | `rcwa.sample_structure` |
+| `stack` | `stack.layers`, `stack.period`, `stack.cell_ambiguous`, `stack.mixed_layer_encoding`, `stack.graded_half_space` | `rcwa`, `fdtd.periodic` |
+| `structure` | `structure.component` (`None` on a scalar layer, one xyz pair such as `'xy'` on a tensor one), `structure.concrete`, `structure.profiled_layer`, `structure.layer`, `structure.nonfinite`, `structure.quantity`, `structure.samples`, `structure.wavelength` | `rcwa.sample_structure` |
 | `units` | `units.type`, `units.length` | every solver |
 | `wavelength` | `wavelength.value`, `wavelength.empty`, `wavelength.shape` | `rcwa`, `fdtd.periodic`, `wavebit.materials` (a `TabulatedMaterial`'s `wavelengths`, at construction) |
 

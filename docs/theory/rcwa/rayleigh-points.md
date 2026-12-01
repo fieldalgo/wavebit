@@ -194,9 +194,28 @@ merged and answered. Both now return the stack with that layer deleted (`T = 0.9
 ETM and SMM alike, and its gradient to the last bit), where the eager ladder answers its `1e-8`
 neighbour, 3.2e-7 away. At `theta = pi/2` with the same layer the specular order grazes, and
 the value and gradient of `|t_s|**2` were `NaN` the same way; they are now the deleted stack's.
-`tests/rcwa/test_half_space_merge.py` pins both. A uniform layer whose medium is not the
-half-space's beside it -- the same vacuum layer moved down onto the `eps = 2.25` substrate --
-still returns `NaN` under `jit` where the eager ladder answers; that gap is open.
+`tests/rcwa/test_half_space_merge.py` pins both.
+
+**A uniform layer no merge can remove: `NaN`, and the result says so** (decided 2026-11-28,
+fieldalgo/wavebit#268). An example is the same vacuum layer moved down onto the `eps = 2.25`
+substrate. Under any abstract trace (`jax.jit`, `jax.vmap`, a `jax.lax.map` or `scan` body) an
+exactly zero mode in such a layer returns `NaN`, value and gradient. `Prepared.run` then reports
+`result.validity.checks['numerical_finite']` as False. This is the traced counterpart of the eager
+`rcwa.singular` refusal, and it is the contract. A finite value would need the limit basis `{1, z}`
+inside a traced layer, a construction judged not worth its cost for a set one float wide.
+
+A traced caller reads the flag: it masks or rejects the result, solves that point eagerly with
+`Numerics(detuning=...)`, or moves the input off the exact float. For a uniform layer one ULP is
+enough under `jit` as well.
+
+Measured on a 50 nm `eps = 4` layer on glass under a grating, at normal incidence with
+`wavelength / period = 1/2` (orders ±4 on its light line, 2026-11-28, JAX 0.12.1, ETM and SMM):
+
+- **eager:** refuses with `rcwa.singular`, under `jax.grad` too; `detuning=1e-12` answers.
+- **under `jit` and `vmap`:** `NaN` with the flag False.
+- **one ULP of wavelength off:** the jitted run equals the eager one to 5.3e-14 (`T = 0.8140022`).
+
+`tests/rcwa/test_rayleigh_guard.py::test_an_exact_cutoff_under_a_trace_is_nan_and_flagged` pins it.
 
 ## 6. The 2D coupled-cluster rebuild — what solved it, and the wall that remains
 
@@ -1121,7 +1140,7 @@ levels*, below). The
 first-order split, whose gate reads before its pair gate, already took the three jointly: quiet
 answers within 3.9e-14, loud ones within 1.4e-11 at the point.
 
-The digests of *Eight modes* (386 eager and 66 traced on each formulation) are identical to
+The digests of *Eight modes* (384 eager and 66 traced on each formulation) are identical to
 `18bbcbfd`: no ball of three there holds a pair beside a dependent column, and the first-order
 gate reads no pairs. Seven one-line mutations are each caught: the rule switched off, its
 threshold at 1e-6, the sine read against the pair's eigenvector alone, the pair looked up in the
@@ -1285,6 +1304,26 @@ mode, two chains, two chains beside a mode; ten random bases each; eigenvalues s
 and 1e-6) the pivoted choice read within a factor of ten of the full enumeration's best every
 time. A slot that one lane a level represents never takes the wide family, so it keeps its
 bits.
+
+*A kernel-flag candidate* (2026-11-24). The eigenvectors of a Jordan chain are nearly parallel,
+so a split built from them is ill conditioned where the chain is, and how ill depends on
+rounding. At the six-mode point above, slot matrices equal to rounding (their eigenvalues agree
+within the 1e-6 a chain of length three spreads by at that precision) gave eigenvector splits
+with `cond(X)` from 1.3 to 112. Under `jax.jit` on one Linux machine the best of the wide
+family read 1.17 of the check's threshold (`cond(X)` 93), the cluster was marked failed and the
+answer was NaN by design; the eager run passed at 0.001, and other machines passed under `jit`
+too. The wide family now also forms, for each layout, the split from the members' nested null
+spaces about their mean (`_flag_columns`): level 2 holds the leading right singular vectors of
+`N**2`, level 1 those of `N` on the rest, level 0 the remainder, with `N` the slot less the
+members' mean on member lanes (Golub and Van Loan, section 7.6.5). Its levels are orthonormal
+and come from singular vectors, so it stays well conditioned at the chain; the check still keeps
+whichever candidate it reads least of, so no slot takes a worse split. On the slots captured
+under `jit` it read `cond(X)` 1.2 to 1.4 and 0.002 of the threshold. Over 160 synthetic slots
+(two chains of length three at one eigenvalue, couplings 1e-7 to 1e-3, relative perturbations 0
+to 1e-14, ten random bases each) it was never worse than the eigenvector candidates, and the
+check read at most 7.9e-3 of its threshold; without it, three of them read 6.2 to 8.2 and failed.
+`tests/rcwa/test_third_order_exceptional_point.py` holds those three, and the six-mode point's
+traced values and derivatives pass on the machine where they had been NaN.
 
 At the two-chain point (wavelength 745.9149148229458 nm, permittivity 4.9546179826310786,
 truncation `(4, 4)`), against Cauchy circles in the wavelength with the rebuilds closed:

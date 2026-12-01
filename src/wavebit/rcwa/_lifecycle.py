@@ -43,6 +43,12 @@ _SPELLING = (
     (r'\bspectral_extent\b', 'GaussianBeam(angular_spectrum_extent=...)'),
     (r"\blayer_algorithm='(SMM|ETM)'", lambda m: f"Numerics(algorithm='{m.group(1).lower()}')"),
     (r'\bexcitation names order\b', 'IncidentOrders(weights=...) names order'),
+    # A stale record: the engine's caller holds the record and freezes it again; a prepared
+    # calculation holds it for the caller, who can only prepare again.
+    (r'Call freeze_geometry\(\) again((?: (?:with|under) [^.]*?)?), or drop geometry= to [a-z ]+\.',
+     r'Prepare the problem again with rcwa.prepare(...)\1; on JAX, rcwa.compile(...) prepares '
+     r'again by itself.'),
+    (r'; freeze_geometry\(\) again', '; prepare the problem again with rcwa.prepare(...)'),
 )
 
 
@@ -89,6 +95,40 @@ def _engine_scene(solver):
     return getattr(solver, '_scene', solver)
 
 
+def _refuse_traced_stretch_geometry(problem):
+    """Refuse a geometry ``wall_resolution`` reads as numbers when it is traced, by its path.
+
+    A rectangle's size and centre may be traced or carry a derivative: the stretch then places
+    its walls as backend values (`rcwa._engine.stretch.TracedStretch`, 2026-11-28). The cell, a
+    rectangle's angle and a circle's or an ellipse's radius, centre or angle are still read as
+    numbers (the stretch's period; Li's axis-aligned rectangles; the matched coordinates), so a
+    JAX tracer under ``jax.grad``, ``jax.jit`` or ``jax.vmap``, or a PyTorch tensor that requires
+    grad, there would move the solve's coordinates with no derivative through them. A geometry
+    written as numbers inside a transformed function is a constant and is solved.
+    """
+    from .._common.backend import carries_autodiff
+    from .problem import Rectangle
+    moving = set()
+    for i, layer in enumerate(problem.stack.layers):
+        for j, region in enumerate(layer.regions):
+            if isinstance(region.geometry, Rectangle):
+                moving.update(f'stack.layers[{i}].regions[{j}].geometry.{name}'
+                              for name in ('size', 'center'))
+    for path, value in _adapt.geometry_values(problem).items():
+        if path in moving:
+            continue
+        if any(_adapt.abstract(v) or carries_autodiff(v) for v in _adapt.leaves(value)):
+            raise UnsupportedFeatureError(
+                'This geometry is traced or carries a derivative, and wall_resolution builds its '
+                'coordinates from it as numbers: a derivative with respect to the cell, an '
+                'angle, or a circle\'s or an ellipse\'s radius or centre, and jax.jit or jax.vmap '
+                'over it, is not implemented under wall_resolution. Write it as numbers (a '
+                'constant inside a transformed function), or leave wall_resolution unset. A '
+                'rectangle\'s size and centre, materials, wavelength and the incident angles may '
+                'be traced.',
+                code='rcwa.unsupported', path=path)
+
+
 def _resolve(problem, numerics, execution):
     if not isinstance(problem, Problem):
         raise ValidationError('rcwa lifecycle functions require rcwa.Problem.', code='problem.type', path='problem')
@@ -110,6 +150,7 @@ def _resolve(problem, numerics, execution):
             raise UnsupportedFeatureError(
                 'wall_resolution is implemented for one incident plane wave.',
                 code='rcwa.unsupported', path='numerics.wall_resolution')
+        _refuse_traced_stretch_geometry(problem)
     if not _adapt.single_plane(problem):
         if problem.outputs.diffraction:
             raise UnsupportedFeatureError('Coherent beams and internal sources currently expose boundary power and requested fields. Use Outputs(diffraction=False); no unique single-incident-port R/T is invented.',
@@ -342,15 +383,13 @@ def _report(problem, numerics, execution, solvers):
         # or vmap that takes a material as its argument, any material gradient -- refuses it.
         # Materials written as constants inside a jitted function stay concrete and are read,
         # but a preparation cannot know which a later jit will do, so jit is not claimed.
-        # wall_resolution reads which orders propagate, and the sample points of a field, as
-        # numbers: eager only, and no gradients through it yet.
+        # wall_resolution takes materials, the wavelength and the incident angles live, under
+        # gradients, jax.jit and jax.vmap; its geometry is read as numbers and refused when traced.
         capabilities={'eager': True, 'material_gradients': (execution.backend != 'numpy' and single
-                                                            and not numerics.half_space_merge_tolerance
-                                                            and numerics.wall_resolution is None),
+                                                            and not numerics.half_space_merge_tolerance),
                       'jit': (execution.backend == 'jax' and single
-                              and not numerics.half_space_merge_tolerance
-                              and numerics.wall_resolution is None),
-                      'vmap': execution.backend == 'jax' and single and numerics.wall_resolution is None,
+                              and not numerics.half_space_merge_tolerance),
+                      'vmap': execution.backend == 'jax' and single,
                       'geometry_reuse': 'concrete topology validation, including eager JAX gradients; Cartesian Li edge-order device guard or explicitly selected scalar-shape host callback under JIT/vmap',
                       'topology_check': numerics.topology_check,
                       'diffraction': single, 'coherent_boundary_power': not single,
@@ -398,6 +437,19 @@ def check(problem, *, numerics, backend='numpy', device='cpu', precision='double
             raise UnsupportedFeatureError('check requires concrete inputs; call it outside jax.jit or jax.vmap.',
                                           code='check.concrete', path='problem')
         problem = _adapt.primal_problem(problem)
+        from . import _profile
+        if _profile.holds_profile(problem):
+            # The structure as it would be sliced, without solving to choose the count.
+            _profile.refuse(problem)
+            slicing = numerics.slicing if isinstance(numerics, Numerics) and numerics.slicing else None
+            count = slicing.count if slicing and slicing.count != 'auto' else (slicing or _profile.Slicing()).min_count
+            rule = (slicing or _profile.Slicing()).rule
+            fractions = tuple(_profile.plan_fractions(problem, i, count, rule)
+                              if isinstance(layer, _profile.ProfiledLayer) else None
+                              for i, layer in enumerate(problem.stack.layers))
+            sliced, owner = _profile.expand(problem, fractions, tuple(False for _ in fractions))
+            return _profile.publish_report(check(sliced, numerics=numerics, backend=backend,
+                                                 device=device, precision=precision), owner)
         solvers = _resolve(problem, numerics, execution)
         _adapt.refuse_nonfinite(problem)
         # prepare refuses a layer whose regions cannot be built while it freezes their geometry,
@@ -543,6 +595,9 @@ class Prepared:
     _partitions: tuple = field(repr=False)
     _coherent_dependencies: object = field(repr=False)
     _host_topology: object = field(repr=False, default=None)
+    #: The slicing plan of a problem holding a ProfiledLayer, which runs its sliced layouts
+    #: through ordinary preparations (:mod:`._profile`); ``None`` for every other problem.
+    _profile: object = field(repr=False, default=None)
 
     def _traced_rectangles(self, problem):
         """The exact Cartesian edge plan has a complete array-valued guard.
@@ -571,21 +626,39 @@ class Prepared:
         valid = xp.asarray(True)
         periods = (problem.stack.period if problem.stack.lattice is None else
                    (problem.stack.lattice[0][0], problem.stack.lattice[1][1]))
+        from ._engine import rectilinear
         for geometry in self._geometry:
             for layer, plan in zip(problem.stack.layers, geometry.rectilinear_plans):
                 for axis, nodes in enumerate((plan.x, plan.y)):
                     period = _adapt._array(xp, periods[axis], self.execution)
+
+                    def read(owner):
+                        rectangle = layer.regions[owner].geometry
+                        return (_adapt._array(xp, rectangle.center[axis], self.execution),
+                                _adapt._array(xp, rectangle.size[axis], self.execution))
+
+                    # Each rectangle still crosses the cell edge the plan cut it at, and is
+                    # no longer than the period (`rectilinear._primal_axes`).
+                    for owner, crossing in enumerate(rectilinear.crossings(plan, axis)):
+                        center, size = read(owner)
+                        low = period/2 + center - plan.folds[owner][axis]*period - size/2
+                        high = low + size
+                        valid = valid & (size > 0) & (size <= period)
+                        if crossing == rectilinear.LOWER:
+                            valid = valid & (low < 0)
+                        elif crossing == rectilinear.UPPER:
+                            valid = valid & (high > period)
+                        else:
+                            valid = valid & (low >= 0) & (high <= period)
                     positions = []
-                    for owner, side in nodes:
-                        if owner == -1:
+                    for piece, side in nodes:
+                        if piece == -1:
                             positions.append(side*period)
                         else:
-                            rectangle = layer.regions[owner].geometry
-                            size = _adapt._array(xp, rectangle.size[axis], self.execution)
-                            center = _adapt._array(xp, rectangle.center[axis], self.execution)
-                            valid = valid & (size > 0)
-                            fold = plan.folds[owner][axis]
-                            positions.append(period/2+center-fold*period+side*size/2)
+                            owner, cuts = plan.pieces[piece]
+                            center, size = read(owner)
+                            positions.append(rectilinear.edge(center, size, period, plan.folds[owner][axis],
+                                                              *cuts[axis], side))
                     edges = xp.stack(positions)
                     valid = valid & xp.all(edges[:-1] <= edges[1:])
         return {'rectilinear_topology': valid}
@@ -598,6 +671,9 @@ class Prepared:
         if _adapt.coherent_dependencies(problem) != self._coherent_dependencies:
             raise IncompatibleProblemError('Coherent source grouping dependencies changed. Prepare again after changing directions, wavelengths, sampling, cell, or half-space response.',
                                            code='prepared.source_grouping', path='excitation.sources')
+        if self.numerics.wall_resolution is not None:
+            # Before the topology guards, whose refusal does not say why this solve needs numbers.
+            _refuse_traced_stretch_geometry(problem)
         traced_geometry = False
         concrete_topology = True
         if _adapt.has_tracer(problem):
@@ -629,6 +705,8 @@ class Prepared:
 
     def validate(self, problem):
         """Eagerly report whether a concrete problem can reuse this preparation."""
+        if self._profile is not None:
+            return self._profile.validate(problem)
         try:
             if _adapt.opaque(problem):
                 raise UnsupportedFeatureError('validate requires concrete inputs; call it outside jax.jit or jax.vmap.',
@@ -648,6 +726,9 @@ class Prepared:
     def run(self, problem):
         """Execute live values after structural and numerical guard checks."""
         from .results import pack
+        if self._profile is not None:
+            with self.execution._scope(), _normalize_errors():
+                return self._profile.run(problem)
         with self.execution._scope(), _normalize_errors():
             solvers = self._solvers(problem)
             checks = _runtime_checks(problem, self.execution, self._partitions)
@@ -696,6 +777,22 @@ def prepare(problem, *, numerics, backend='numpy', device='cpu', precision='doub
     # Under an eager jax.grad, prepare at the point being differentiated, as a PyTorch call
     # reads through its tensors: a preparation keeps static records only, never a tracer.
     problem = _adapt.primal_problem(problem)
+    from . import _profile
+    if _profile.holds_profile(problem):
+        if not isinstance(numerics, Numerics):
+            raise ValidationError('numerics must be rcwa.Numerics.', code='numerics.type', path='numerics')
+        with execution._scope(), _normalize_errors():
+            plan = _profile.Profiled(problem, numerics, lambda sliced: prepare(
+                sliced, numerics=numerics, backend=backend, device=device, precision=precision))
+        inner, owner = plan.inner(problem, plan.count, plan.prepared_merged)
+        contract = MappingProxyType({**inner.contract, 'z_slicing': (
+            'slice boundaries are fractions of each ProfiledLayer thickness, fixed here; a run '
+            'moves the thickness and every slice width, and a layer the same at every height '
+            'is solved as one layer unless its geometry carries a derivative')})
+        return Prepared(numerics=numerics, execution=execution,
+                        report=_profile.publish_report(inner.report, owner), contract=contract,
+                        _structure=None, _geometry=(), _partitions=(), _coherent_dependencies=None,
+                        _profile=plan)
     with execution._scope(), _normalize_errors():
         solvers = _resolve(problem, numerics, execution)
         _adapt.refuse_nonfinite(problem)

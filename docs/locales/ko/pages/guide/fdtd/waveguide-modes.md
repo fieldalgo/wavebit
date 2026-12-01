@@ -17,9 +17,9 @@ problem = fdtd.Problem(units=Units(length='um'), scene=fdtd.Scene(
 numerics = fdtd.Numerics(grid=fdtd.UniformGrid(spacing=.05), duration=fdtd.Duration(steps=1))
 modes = fdtd.solve_modes(problem, numerics=numerics, plane=fdtd.Plane(z=0.),
                          wavelength=1.0, count=2)
-modes[0].effective_index        # 격자 자체의 분산으로 계산한 beta c / omega
-modes[0].E['Ex'], modes[0].H['Hy']   # 각 성분의 Yee 점에서 V/m, A/m
-modes.axes, modes.coordinates['Ex']  # ('y', 'x')와 그 점들의 좌표
+modes[0].effective_index        # beta c / omega on the grid's own dispersion
+modes[0].E['Ex'], modes[0].H['Hy']   # V/m and A/m on each component's Yee points
+modes.axes, modes.coordinates['Ex']  # ('y', 'x') and the coordinates of those points
 ```
 
 ## 입력
@@ -71,9 +71,9 @@ modes.axes, modes.coordinates['Ex']  # ('y', 'x')와 그 점들의 좌표
 
 각 거부는 코드를 지닌 구조화된 오류입니다.
 
-- `mode.material`: 창 안의 전도성·분산 매질, 또는 장면 어딘가의 결합 평활(constitutive)
+- `mode.material`: 창 안의 전도성·분산 매질, 또는 장면 어딘가의 결합 스무딩(constitutive)
   재료나 `discretization='stencil'`. 칸 맞춤 물체(`SnappedBox`, `SnappedSlab`)와 돌리지
-  않은 평활 `Box` 면은 대각 매질로 내려가므로 받습니다. `Cylinder`, `Prism`, `Sphere`,
+  않은 스무딩 `Box` 면은 대각 매질로 낮춰지므로 받습니다. `Cylinder`, `Prism`, `Sphere`,
   돌린 `Box`는 성분을 결합하므로 받지 않습니다.
 - `mode.nonuniform`: 면에서 축을 따라 매질이 바뀜.
 - `mode.traced`: 재료·파장·범위 지정 기하 안의 JAX tracer나 기울기를 지닌 Torch 텐서.
@@ -88,9 +88,9 @@ modes.axes, modes.coordinates['Ex']  # ('y', 'x')와 그 점들의 좌표
 outputs = fdtd.Outputs(monitors=(
     fdtd.ModeMonitor('out', plane=fdtd.Plane(z=3.), wavelengths=(1.5, 1.55), modes=2),))
 spectrum = fdtd.run(problem.replace(outputs=outputs), numerics=numerics)['out']
-spectrum.forward_energy, spectrum.backward_energy   # (파장, 모드), J/Hz
-spectrum.forward, spectrum.backward                  # 복소 진폭, sqrt(J/Hz)
-spectrum.effective_index, spectrum.modes[0][0]       # 사영에 쓴 모드
+spectrum.forward_energy, spectrum.backward_energy   # (wavelengths, modes), J/Hz
+spectrum.forward, spectrum.backward                  # complex amplitudes, sqrt(J/Hz)
+spectrum.effective_index, spectrum.modes[0][0]       # the modes it projected on
 ```
 
 측정기는 각 파장에서 `solve_modes`와 똑같이 면의 모드를 풀고, 실행의 푸리에 변환 장을 그
@@ -105,14 +105,14 @@ spectrum.effective_index, spectrum.modes[0][0]       # 사영에 쓴 모드
 면은 도파관의 균일한 구간을 가로질러야 하며, 창·면·거부는 `solve_modes`와 같습니다. 면에
 닿는 구조는 구체값이어야 합니다. 다른 구조는 추적된 값을 지닐 수 있으므로, 예를 들어 광원과
 측정기 사이의 산란체를 통해 에너지를 미분할 수 있습니다(중앙 차분과의 비교는
-[검증 기록](../../validation/fdtd/fd-waveguide-modes.md)). `Open` 면을 가로지르면 창은 측정기와
+[검증 기록](../../validation/fdtd/fdtd-waveguide-modes.md)). `Open` 면을 가로지르면 창은 측정기와
 `solve_modes` 모두 물리 가장자리에서 한 칸 안쪽에서 멈추고, 측정기는 흡수층 칸을 읽지 않습니다.
 
 `Open` 면 밖으로 빠져나가는 도파관은 그 면을 지나 이어지는 셀 맞춤 코어로 씁니다:
 `fdtd.Structure('core', shape=fdtd.SnappedBox(size=(1., .5, 10.)), material=...,
 continuation=('z-', 'z+'))`, 또는 슬래브가 뻗어 있는 축의 면을 지정한 `SnappedSlab`입니다. 그러면
 도파 모드는 끝면을 만나지 않고 흡수층에 들어갑니다. 측정한 반사는
-[검증 기록](../../validation/fdtd/fd-waveguide-through-pml.md)에 있습니다. 스무딩 코어는 `Open`
+[검증 기록](../../validation/fdtd/fdtd-waveguide-through-pml.md)에 있습니다. 스무딩 코어는 `Open`
 면에서 거절됩니다.
 
 ## 모드 내보내기: `ModeSource`
@@ -121,9 +121,9 @@ continuation=('z-', 'z+'))`, 또는 슬래브가 뻗어 있는 축의 면을 지
 source = fdtd.ModeSource('src', plane=fdtd.Plane(z=-2.), direction='+z', mode=0,
                          pulse=fdtd.GaussianPulse(wavelength=1.55, frequency_sigma_hz=1.5e13))
 monitor = fdtd.ModeMonitor('t', plane=fdtd.Plane(z=2.), wavelengths=(1.55,), source='src')
-# ... 실행 ...
+# ... run ...
 t = result['t']
-t.forward_energy[:, 0] / t.injected_energy   # TE0 전력 투과율
+t.forward_energy[:, 0] / t.injected_energy   # the TE0 power transmission
 ```
 
 `ModeSource`는 펄스 중심 파장에서 `plane` 위에 푼 `solve_modes`의 `mode`번 모드를
@@ -157,11 +157,11 @@ JAX와 Torch 백엔드에서 광원의 `amplitude`, `phase`, `delay_seconds`나 
 있습니다. `K**L` 스텝 실행은 약 `L * K`개 상태만 저장합니다. 고정 `Duration`이 필요하며
 `DecayStop`과는 함께 쓸 수 없습니다. 구간 일정과 측정한 메모리는
 [체크포인트 기록](../../validation/fdtd/checkpointing.md)에 있고, 이를 거쳐도 이 광원의 미분은
-일반 실행의 값과 1e-12까지 같습니다([검증 기록](../../validation/fdtd/fd-mode-source.md)).
+일반 실행의 값과 1e-12까지 같습니다([검증 기록](../../validation/fdtd/fdtd-mode-source.md)).
 
 ## 정확도
 
-등록한 검사와 측정 결과는 [검증 기록](../../validation/fdtd/fd-waveguide-modes.md)에
+등록한 검사와 측정 결과는 [검증 기록](../../validation/fdtd/fdtd-waveguide-modes.md)에
 있습니다. 요약하면, 균일 매질은 자기 굴절률과 Yee 분산의 닫힌 식을 1e-12까지 주고,
 속이 빈 금속 도파관은 이산 닫힌 식을 1e-12 정도까지 줍니다. 대칭 평판은 정확한 TE·TM
 분산에 2차로 수렴하고, 출판된 유전체 모서리 기준값에도 2차로 다가가며, 풀어낸 모드를

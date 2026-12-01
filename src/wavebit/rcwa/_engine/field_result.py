@@ -513,6 +513,8 @@ class FieldState:
                 'coordinates (jax.jit, jax.vmap, jax.grad over x or y) are not sampled yet')
         if not isinstance(self.stretch, tuple):
             return self._matched_points(xp, grid, hosts)
+        if any(hasattr(axis, 'inverse_and_slope') for axis in self.stretch):
+            return self._traced_points(xp, hosts)
         mapped, slope = [], []
         for host, axis, like in zip(hosts, self.stretch, (x, y)):
             half = 0.5 * axis.period
@@ -523,6 +525,31 @@ class FieldState:
         one = np.ones_like(f)
         slopes = _array(xp, np.stack([f, g, one, f, g, one], axis=-1), x)
         return tuple(mapped), lambda field: field / slopes
+
+    def _traced_points(self, xp, hosts):
+        """:meth:`_stretched_points` on :class:`~wavebit.rcwa._engine.stretch.TracedAxis`.
+
+        The points and slopes are backend values that carry the walls' derivatives. Which piece
+        of the coordinate holds a sample is read from the walls' values, so the sampling is
+        eager: under ``jax.jit`` or ``jax.vmap`` over a rectangle's size or centre it is refused.
+        """
+        mapped, slope = [], []
+        for host, axis in zip(hosts, self.stretch):
+            half = 0.5 * axis.period
+            try:
+                u, f = axis.inverse_and_slope(np.real(np.asarray(host, dtype=complex)) + half)
+            except TypeError as exc:
+                raise NotImplementedError(
+                    'a field under wall_resolution places its samples in the coordinate pieces '
+                    'between the walls by the walls\' values, so with a rectangle\'s size or '
+                    'centre traced under jax.jit or jax.vmap it is not sampled; sample it eagerly '
+                    '(jax.grad and PyTorch derivatives are taken)') from exc
+            mapped.append(u - half)
+            slope.append(f)
+        f, g = xp.broadcast_arrays(*slope)
+        one = xp.ones_like(f)
+        slopes = xp.stack([f, g, one, f, g, one], axis=-1)
+        return tuple(mapped), lambda field: field / xp.astype(slopes, field.dtype)
 
     def _matched_points(self, xp, grid, hosts):
         """:meth:`_stretched_points` in :class:`~wavebit.rcwa._engine.stretch.Matched` coordinates.
@@ -573,7 +600,8 @@ class FieldState:
             parts = [field[..., i] for i in range(6)]
             layer = np.asarray(_host_value(owner)).reshape(-1)
             shape = (-1,) + (1,) * (field.ndim - 2)
-            own = [_array(xp, np.array([scalars[j][k] for j in layer]), parts[0]) for k in (0, 1)]
+            own = [xp.astype(xp.stack([xp.reshape(scalars[j][k], ()) for j in layer]), parts[0].dtype)
+                   for k in (0, 1)]
             scale = xp.where(inside > 0, xp.reshape(own[0], shape), xp.reshape(own[1], shape))
             e_u, e_v = read(parts[0], parts[1], flux[..., 0], flux[..., 1], scale)
             h_u, h_v = read(parts[3], parts[4], flux[..., 3], flux[..., 4], 1.0)

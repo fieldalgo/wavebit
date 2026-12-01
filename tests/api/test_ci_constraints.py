@@ -112,3 +112,34 @@ def test_merge_takes_the_union_and_refuses_a_disagreement(tmp_path):
     windows.write_text('build==1.7.0\n', encoding='utf-8')
     with pytest.raises(SystemExit, match='build'):
         ci_constraints.merge('distribution', [linux, windows], out)
+
+
+def test_a_latest_distribution_install_upgrades_what_the_runner_image_ships():
+    """The runners' own Pythons ship some distributions (certifi on macOS, packaging on
+    Windows); a plain install keeps them and the three freezes stop agreeing."""
+    for name in ('distribution', 'distribution-tools'):
+        for arguments in ci_constraints.pip_arguments(name, latest=True):
+            assert arguments[:3] == ['--upgrade', '--upgrade-strategy', 'eager'], (name, arguments)
+        for arguments in ci_constraints.pip_arguments(name, latest=False):
+            assert '--upgrade' not in arguments, (name, arguments)
+
+
+def test_a_latest_tests_install_leaves_the_cpu_torch_alone():
+    latest = ci_constraints.pip_arguments('tests', latest=True)
+    assert latest[0] == ci_constraints.CPU_TORCH
+    assert not any('--upgrade' in arguments or '--upgrade-strategy' in arguments for arguments in latest)
+    recorded_ = ci_constraints.pip_arguments('tests', latest=False)
+    assert recorded_[0] == [*ci_constraints.CPU_TORCH, '--extra-index-url', ci_constraints.PYPI]
+
+
+def test_a_failed_refresh_opens_its_own_issue_which_only_a_refresh_closes():
+    text = (WORKFLOWS / 'latest-deps.yml').read_text(encoding='utf-8')
+    assert re.search(r'^  REFRESH_FAILED_TITLE: \S', text, re.MULTILINE)
+    refresh = text[text.index('\n  refresh:\n'):]
+    step = refresh[refresh.index('name: Open, comment on or close the refresh-failure issue'):]
+    assert 'if: ${{ !cancelled() }}' in step and 'STATUS: ${{ job.status }}' in step
+    assert 'gh issue create --title "$REFRESH_FAILED_TITLE"' in step
+    assert 'gh issue close "$existing"' in step
+    # The report job, which a daily run also reaches, never touches it.
+    report = text[text.index('\n  report:\n'):text.index('\n  refresh:\n')]
+    assert 'REFRESH_FAILED_TITLE' not in report

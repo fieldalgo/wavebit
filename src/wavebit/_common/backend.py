@@ -1033,6 +1033,9 @@ def check_finite(xp, **named):
     why it is drawn at concreteness rather than at the namespace. Under ``jax.jit`` nothing is
     readable and the check is skipped — a traced solve that goes non-finite still returns
     quietly, which is a real remaining gap and not one this formulation can close.
+    ``rcwa.Prepared.run`` marks such a result: ``validity.checks['numerical_finite']`` is
+    False, and for an exact zero mode in a uniform layer that NaN with the flag is the
+    contract (``docs/theory/rcwa/rayleigh-points.md`` section 5).
 
     **The remedy in the message is measured, and the two suggestions it used to make are
     not remedies**, which is why they are gone. On the case this fires for — an order landing
@@ -1259,6 +1262,19 @@ class AutoDetuneWarning(UserWarning):
     reconstruction included, describes one consistent problem. Its own category so a sweep can
     silence the notices while keeping :class:`RayleighPointWarning` escalated, or the reverse.
     What changed is always said; nothing is moved silently.
+    """
+
+
+class SlicingWarning(UserWarning):
+    """A profiled layer's automatic slice count stopped at ``max_count`` short of its tolerance.
+
+    Public path: ``wavebit.rcwa.diagnostics.SlicingWarning``.
+
+    ``Slicing(count='auto')`` doubles the slice count of every
+    :class:`~wavebit.rcwa.ProfiledLayer` until the Richardson estimate of the staircase error
+    in the efficiencies falls to ``tolerance``; when doubling again would pass ``max_count`` it
+    stops, solves with the last count, records ``z_slicing_converged`` as false in the result's
+    validity and emits this.
     """
 
 

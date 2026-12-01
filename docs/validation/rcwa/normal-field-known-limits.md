@@ -358,11 +358,13 @@ steps on their polygonal pieces.
 
 Two defects affected overlapping polygonised curves. A short shared facet could be labelled as an exterior boundary because normalising its edge amplified endpoint rounding. The planner now tests transverse extent on the shorter edge and line displacement against the longer edge, with the existing spatial tolerance. Around rectangle angle 0.313 rad, this removes the alternating rectangle/background and rectangle/ellipse labels.
 
-The previous scalar average also gave each interval a finite distance-based vote as its length vanished. The scalar painted route now integrates positive normal dyads over the actual material interfaces. For interval i, its weight is `contrast_i**4 * integral (1/r**2 - 1/R**2)**2 ds` over points with `r < R`, where r is distance from the sample and R is half the longest diagonal of the reduced cell. Divide the weighted sum of dyads by the total weight. The field is positive semidefinite with unit trace; it need not have rank one away from an interface.
+The previous scalar average also gave each interval a finite distance-based vote as its length vanished. The scalar painted route now integrates positive normal dyads over the actual material interfaces. For interval i, its weight is `contrast_i**4 * integral (1/r**2 - 1/R**2)**2 ds` over points with `r < R`, where r is distance from the sample and R is half the longest diagonal of the reduced cell (a property of how the cell is written: a supercell of the same structure has a larger R and a different field, §10; since 2026-11-29 `shape_normal_method='interfaces'` reads a measure without that radius, §1e, and since 2026-11-30 so do the default's painted layers and polygons, so no solve reads this weight any more). Divide the weighted sum of dyads by the total weight. The field is positive semidefinite with unit trace; it need not have rank one away from an interface.
 
 Line integration makes straight subdivision additive and makes a disappearing interval contribute zero away from its endpoint. At an exact interface sample the inverse-distance pole selects its line normal; an endpoint owns half the pole so splitting at a sampled junction is also invariant. Corners and genuine material junctions need not have a unique physical normal. No finite interval-length cutoff is introduced.
 
 The radial kernel and its first derivative vanish at R. Existing periodic image bounds include every interval within that support, so changing an image record does not truncate a nonzero contribution. An exact bounding-box exclusion avoids evaluating zero contributions. JAX uses a fixed-capacity gather and falls back to the full sum when it is exceeded; this does not limit the number of physical interfaces. Independent adaptive quadrature, periodic translation, straight subdivision, the support boundary and JAX value/shape-derivative comparisons exercise these rules in `tests/rcwa/test_integrated_normal.py`.
+
+On NumPy the field is evaluated from live pairs only, with the same values bit for bit. Samples are taken in 8 x 8 tiles, whose boxes keep fewer intervals than runs of consecutive samples; within a tile only the (sample, interval) pairs inside the support are evaluated, each branch only where it is selected; and each row's sums rebuild NumPy's own pairwise summation tree around the live pairs, since a zero added to a partial sum changes nothing. Whether the installed NumPy still sums that way is checked once per interval count against `numpy.sum`; on a mismatch the dense evaluation runs. The repeat and continuation test that precedes it compares only endpoint-interval pairs whose boxes can meet. On two painted circles (radii 150 and 120 nm on a 600 nm cell, 8864 imaged intervals) a solve at the default grid 1024 took 236 to 248 s before and 95 to 102 s after at orders (3, 3) to (9, 9) on one Linux core, with byte-identical R and T arrays, and peak memory rose by 24 to 142 MB. The facing sub-intervals of a sliver below the blend width share each row's minimum and are summed in their own reduction, as in the dense evaluation; `tests/rcwa/test_integrated_normal_live_pairs.py` compares both against the dense evaluation with `array_equal`. JAX and PyTorch keep the dense evaluation.
 
 A reproducible scene uses a 700 nm square cell, air above, epsilon 2.25 below, and a 300 nm layer with background epsilon 1. Paint a rectangle of size (420, 210) nm, centre (-60, 0) nm, angle 0.3 rad, epsilon 12.25, then an ellipse of radii (160, 100) nm, centre (90, 40) nm, angle -0.4 rad, epsilon 4. Use wavelength 900 nm, theta 0.2 rad, phi 0.3 rad, p polarisation and orders (4, 4). The tested plan changes are rectangle angle 0.30354672169878616 rad and ellipse centre x = 91.87187983049787 nm.
 
@@ -371,6 +373,72 @@ On normal grid 1024, Linux and float64, the transmission differences at offsets 
 With the same default grid and orders, 41-point Simpson integration of JAX derivatives across rectangle angle 0.3 +/- 0.02 rad gives 4.100232252e-4 against a transmission change of 4.107640908e-4 (0.180% relative error). Across ellipse centre x = 90 +/- 5 nm it gives -2.075338644e-4 against -2.072941870e-4 (0.116%). Both changes exceed 1e-4 and both errors meet the unchanged 1% criterion. Eleven points around angle 0.313 +/- 1e-5 rad have monotone transmission, one plan transition without alternating labels, and a largest-to-smallest derivative ratio of 1.00291. These measurements use Python 3.12, NumPy 2.5.1 and JAX 0.11.0 on Linux.
 
 The two public regression cases require transmission differences below 1e-9 across offsets of +/-1e-8, followed by proportional decay at +/-1e-10, on normal grid 64. The independent exact-pixel Li comparison retains its original 2e-2 tolerance and improvement over Laurent. Tensor shape fields retain the nearest extension. The new scalar extension changes finite-order results, so convergence must be checked for each scene. Reprepare after a topology change; this repair does not promise differentiability through physical contact or eliminate polygon and normal-grid discretisation error.
+
+### 1d. A closing sliver: facing intervals blended toward contact (2026-11-18)
+
+Until 2026-11-18 the boundary integral of §1c stepped when a sliver of one region closed: a gap between two shapes, a shape meeting its own periodic image, or a slot in one shape. While the sliver was open, its two bounding intervals X|Y and Y|Z were weighted `contrast**4` each. At contact the plan replaced them by one X|Z interval with its own contrast. For epsilon 4 and 9 boxes in air the pair's weight fell at once from 0.6**4 + 0.8**4 = 0.54 to 0.385**4 = 0.022. The normalised field therefore changed wherever that pair carried weight, by up to 0.66 in a diagonal projector entry. Laurent's rule builds no normal field and stayed continuous; contact to overlap was already continuous.
+
+The cause was checked directly. At a gap of 1e-8 nm, replacing only the two facing weights by half of the closed interval's weight each made the sampled field agree with the contact field to 6.0e-9. The transmission difference fell from 2.58e-4 to 5.2e-12. Nothing else in the layer changed at contact.
+
+The planner now records facing pairs. Both intervals have the same region on their right, run in opposite directions, overlap in projection and are separated by less than `ell`, which is 2**-10 of the longest reduced basis vector (about one sample of the default normal grid of 1024). The separation is the largest distance from an end of either whole interval to the other's line, so a pair that is not parallel enters only when both intervals lie within `ell` of each other. Measured over the common extent alone, a short piece leaving a crossing point beside a longer one read as a thin sliver while its length, not a gap, shrank: on 2026-11-21 that made a frozen plan stale under a plain move of a shape (`tests/rcwa/test_frozen_geometry.py`). A vanishing interval already loses its weight continuously, so only a closing gap needs the blend. Over its common extent each interval is weighted `s*contrast**4 + (1 - s)*c_XZ**4/2`. Here `c_XZ` is the live contrast of the two outer materials and `s` is the C2 smootherstep of the separation divided by `ell`, zero at contact and one at `ell`. The difference from the interval's own weight is added on that sub-interval; straight subdivision is additive, so this is the split the contact plan makes. At contact the two halves add to the single interval's weight. Across a slot in one shape X and Z agree, and the closed weight is zero.
+
+A pair whose separation reaches `ell` carries no correction and its sub-intervals are left out. A layer whose slivers are all at least `ell` wide therefore gives the same field and the same results bit for bit. Crossing `ell` changes the frozen plan, so a prepared calculation reports stale geometry there, as it does at contact; the correction is zero at `ell`, so replanning does not move the result. The tensor shapes' nearest extension and the explicit circular projector do not use this blend. A painted overlap thinner than the planner resolves is still refused, as before.
+
+Measured on Linux with Python 3.13, NumPy 2.5.5 and JAX 0.12.0, against main `aa7a462` before the change. The scene has a 600 nm square cell, a 240 nm layer with background epsilon 1, substrate epsilon 2.25, wavelength 840 nm, theta 0.25 rad, phi 0.4 rad, p polarisation and orders (5, 5) on the default normal grid. Two polygon boxes of epsilon 4 (painted first) and 9 face each other across a gap g along the x axis, or along an axis turned by 0.3 rad. The boxes are 180 nm squares; the partial case uses a 120 x 270 nm second box shifted 60 nm along the shared edge. Each entry is T(g = h) - T(g = 0):
+
+| scene | h | before | after | Laurent |
+| --- | ---: | ---: | ---: | ---: |
+| boxes | 1e-8 | 2.581e-4 | 5.1e-12 | 2.9e-12 |
+| boxes | 1e-10 | 2.581e-4 | 6.5e-14 | 5.7e-14 |
+| turned boxes | 1e-8 | 3.994e-4 | 5.8e-12 | 3.5e-12 |
+| turned boxes | 1e-10 | 3.994e-4 | 5.6e-14 | 5.4e-14 |
+| partial | 1e-8 | -1.103e-4 | 3.3e-12 | 3.4e-12 |
+| partial | 1e-10 | -1.103e-4 | 5.7e-14 | 6.3e-14 |
+| turned partial | 1e-8 | 1.259e-5 | 1.6e-12 | 1.5e-12 |
+| turned partial | 1e-10 | 1.259e-5 | 3.5e-14 | 1.6e-14 |
+
+At normal grid 64 and orders (3, 3), a 180 nm high box of epsilon 4 meeting its own periodic image beside an epsilon 9 disc stepped by 1.62e-4 before and 4.5e-13 after (h = 1e-8). A square of epsilon 4 with a slot of width 1e-8 nm differed from the filled square by 2.01e-4 before and 2.6e-12 after. Under `shape_normal_method='interfaces'`, two 0.3-period `rcwa.Rectangle` boxes of epsilon 4 and 9 in the scene above, moved from a gap of 1e-8 of the period to an overlap of 1e-8, changed transmission by 2.581e-4 before and 3.490e-9 after (3.994e-4 and 3.946e-9 turned by 0.3 rad); at 1e-10 of the period the change after is 3.49e-11 and 3.94e-11. The default `'per_shape'` is unchanged (6.444e-9 and 4.916e-9).
+
+Results change only below `ell`, here 0.586 nm. Total transmission of the two axis-aligned scenes above, before and after, at gap g:
+
+| g / ell | boxes before | boxes after | change | partial before | partial after | change |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0 | 0.989148276359 | 0.989148276359 | 0 | 0.985051598667 | 0.985051598667 | 0 |
+| 0.10 | 0.989436787071 | 0.989189483148 | -2.47e-4 | 0.984948840901 | 0.985057311434 | +1.08e-4 |
+| 0.25 | 0.989481148111 | 0.989295784336 | -1.85e-4 | 0.984959956490 | 0.985013726360 | +5.38e-5 |
+| 0.50 | 0.989552003212 | 0.989466455436 | -8.55e-5 | 0.984977804153 | 0.984990511952 | +1.27e-5 |
+| 0.75 | 0.989619236113 | 0.989603125154 | -1.61e-5 | 0.984994953238 | 0.984997208562 | +2.26e-6 |
+| 0.90 | 0.989658009023 | 0.989656710256 | -1.30e-6 | 0.985004910671 | 0.985005108569 | +1.98e-7 |
+| 1, 1.5, 2, 4 | | | 0 | | | 0 |
+
+Two 256-vertex polygon circles of radius 100 nm and epsilon 4 and 9, 0.1 nm apart, plan four facing pairs; their transmission at orders (3, 3) and grid 256 moved from 0.950802146661 to 0.950738213356 (-6.4e-5). The same circle 0.1 nm above a polygon box plans none and is unchanged (0.655153214189). Planning a layer of three polygonised circles over a box, 1463 intervals, took 0.159 s instead of 0.123 s.
+
+JAX differentiates through the blend. For the turned boxes at grid 256 and orders (3, 3), the derivative of transmission with respect to the gap at g/ell = 0.2, 0.5 and 0.8 agrees with central differences to 3.0e-8, 8.1e-9 and 4.7e-9. Across the whole blend window, from 1e-6 `ell` to 2 `ell`, 41-point Simpson integration of the JAX derivative gives 9.281430601e-4 against a transmission change of 9.281129448e-4 (0.003%), within the 1% criterion of §1c.
+
+The §1c acceptance scene plans no facing pair at any of its 41 angle points, 41 centre points or 11 points around 0.313 rad, so it runs the unchanged arithmetic.
+
+`tests/rcwa/test_integrated_normal.py` requires, at normal grid 64 and orders (3, 3), a transmission difference below 1e-9 at h = 1e-8 with proportional decay at 1e-10 for the boxes, turned boxes, partial and own-image cases, and a slot that meets its filled square to 1e-9. Before the change these differences were 4.3e-4, 5.7e-4, 6.0e-4, 1.6e-4 and 2.0e-4. Field-level tests check the plan at the gap, bit-identity at `ell`, agreement with the contact field, and a JAX derivative through the blend.
+
+### 1e. A measure with no length of the cell: the lattice sum (2026-11-29)
+
+The weight of §1c stops at R, half the longest diagonal of the reduced cell, so one structure written in two cells has two fields (§10). Since 2026-11-29 `shape_normal_method='interfaces'` reads the same interfaces through a measure without that radius: interval i of every periodic image weighs `contrast_i**4 * integral 1/r**4 ds`. It is the limit of the weight of §1c as R grows, and a function of the structure alone. The pole on an interface and the half pole at an endpoint, the repeat and continuation rules and the facing blend of §1d are as before. Until 2026-11-30 the default's painted layers and polygons kept the measure of §1c, and a painting answered differently under the two settings. Since that day they read the lattice sum too: the boundary route has one measure, a painting answers alike under the two settings, and the default's answers on those layers moved by the difference of the two measures (last item below). A layer of disjoint rectangles, circles and ellipses is built in closed form and did not move.
+
+The sum is evaluated in two parts about a radius ρ, an eighth of that half diagonal (a quarter until 2026-11-30), which does not enter the answer. Inside ρ, `1/r**4` less its ninth-order Taylor polynomial in `r**2` about ρ is integrated along each interval in closed form. That difference vanishes at ρ with nine derivatives and is never negative inside. What is left, the polynomial inside ρ and `1/r**4` outside, is bounded and nine times differentiable, so its sum over the lattice is a Fourier series over the reciprocal lattice, kept to `|k| ρ <= 80` (60 until 2026-11-30). A straight interval's coefficient in that series is closed form, the kernel's transform is stored as two Chebyshev series, and the samples' phases are exact, so the series is the same arithmetic on NumPy, JAX and PyTorch, and it follows a traced cell. Only the orders of a half plane are summed, since the term of `-k` is the conjugate of the term of `k`; and an order's phase is one phase per lattice direction added, so its cosine and sine are products of two tables and the trigonometric work is the orders along one direction times the intervals. On a square sample grid the series is summed on the reduced basis, whose own grid the samples are whichever basis the cell was spelled with (at other indices, and half a pixel over for some spellings): two spellings of one lattice then add the same terms in the same order, so a painted layer answers the same on them to the bit wherever it did on the measure of §1c (§8c). Each physical interval enters the series once per cell. The clipper can hand one interface over twice, and which listing is live differs from image to image, so each live copy is weighed by a window of its midpoint that adds to one over the lattice. The corrections of a facing pair enter the series the same way.
+
+Measured on Linux x86-64 with Python 3.12.3, NumPy 2.5.5, SciPy 1.18.1, JAX 0.12.0.1 and PyTorch 2.15.0, in float64 unless said. The pillar is a circle of radius 0.25 of the period and permittivity 6.25 in a square cell, in a layer 0.4 of the period thick with background 1 on a substrate of 2.25, at wavelength 1.4 periods, theta 0.25 rad, phi 0.4 rad, p polarisation.
+
+- **Against a direct sum.** The field of a quadrilateral and a wedge of different permittivities against `1/r**4` summed in closed form over 61 x 61 images, with the continuum beyond: 6e-9 on a square cell and 4e-9 on a skewed one, and 4e-10 and 3e-10 with 121 x 121 images. That is the reference's own error.
+- **The radius does not enter.** Fields built with ρ at an eighth, a quarter, a half and the whole of the half diagonal agree within 5e-10 on four layers: two overlapping painted circles, whose shared interface the clipper lists twice; boxes on the sample grid beside an ellipse; a facing pair beside a circle; and a circle and a rectangle in a skewed cell. The truncated series leaves a projector entry 4.0e-11 from its limit. At a quarter and `|k| ρ <= 60`, as first shipped, it left 2.3e-10, and an eighth at that reach would leave 2.8e-10: a smaller radius leaves more to the series. A third-order polynomial leaves 3.8e-7 at the shipped radius and reach (`studies/rcwa/normal_field_lattice_sum/series_truncation.py`).
+- **The cell does not enter.** A layer in its own cell and in a supercell of two or three copies has the same field at shared samples within 5e-10, where the measure of §1c differs by more than 1e-3. In a solve, the pillar's own cell and its 2 x 1 supercell differ in T by -1.20e-8 and -1.24e-8 at orders 5 and 7, where the measure of §1c gave -2.03e-5 and -1.87e-6. With the samples shared (the pillar's cell at 512 samples a side against a 2 x 2 supercell at 1024) they differ by -5.3e-14 and -4.3e-14. What remains at equal `shape_nvf_grid_size` is the sample grid's share: the grid is counted per side of the cell, so a supercell samples the structure more coarsely (§10).
+- **Contact stays continuous.** The four closing-sliver scenes of §1d meet the same 1e-9 under `'interfaces'`. The two boxes of §1d moved from a gap of 1e-8 of the period to an overlap of 1e-8 change T by 3.49e-9 (3.93e-9 turned by 0.3 rad), and by 3.49e-11 and 3.92e-11 for a move of 1e-10.
+- **How far the answers of `'interfaces'` moved.** On the pillar, on a 0.53 x 0.3 rectangle turned by 0.3 rad, and on a circle and a turned rectangle apart, T under the setting moved by -3.7e-5, +6.1e-5 and -7.9e-6 at orders (5, 5); by -3.0e-6, -2.1e-5 and -2.3e-6 at (9, 9); by -1.1e-6, -2.1e-6 and -1.6e-6 at (13, 13); and by -6.2e-7, +3.4e-6 and -1.9e-7 at (17, 17) (`studies/rcwa/normal_field_lattice_sum/measure_change.py`). The two measures are truncations of one limit, and their difference falls with the order as the truncation error does.
+- **Backends.** The NumPy live-pair evaluation equals the dense one bit for bit on those four layers, two grids and both precisions. JAX equals NumPy within 2e-12 under `jit`, on the fixed-capacity gather and on the dense fallback, and batched over materials with one lane optically empty. Its derivatives with respect to a shape parameter and to a traced cell agree with central differences to 2e-5, and so does PyTorch's with respect to a shape. In float32 a jitted JAX gradient through a painted layer is finite at length units from 1 to 1e-10 and within 2e-6 of the float64 slope.
+- **Cost.** One solve of the pillar at orders (5, 5) on the default normal grid took 16.8 s where the measure of §1c took 59.8 s; the reciprocal series is 0.5 s of that. A circle and a turned rectangle apart took 17.5 s against 61.5 s, a turned rectangle alone 7.2 s against 8.9 s, and a circle painted inside a square 22.1 s against 65.6 s (one process, NumPy, with a profiler attached). Since 2026-11-30 the same four solves take 2.5 s, 2.7 s, 0.8 s and 3.4 s, where the day before they took 11.9 s, 12.6 s, 4.8 s and 16.6 s on the same footing (warm, one process, no profiler, an idle four-core machine); a 2 x 2 supercell of the pillar at orders (10, 10) takes 10.1 s against 39.8 s, of which the field is 6.7 s against 36.0 s. The reciprocal series is 0.4 s of the pillar's 2.5 s. What changed: ρ and the reach as above, the half plane and the product tables, and larger tiles of samples in the live-pair evaluation, which does not move a bit. The answers moved within the truncation: T by at most 1.0e-13 on those five layers and a field entry by at most 4.3e-10, most of it the 2.3e-10 the earlier series left. Peak memory did not grow: 0.20 GB against 0.24 GB on the pillar and 0.55 GB on the supercell both times. That change left the default's painted layers, which still read the measure of §1c then, bit for bit as they were, in the same time (a circle painted inside a square: 52 s both ways) and in less memory, 0.15 GB against 0.20 GB, because the summation no longer holds each tile's array until the collector runs.
+- **The default's layers on the route (2026-11-30).** A layer the default paints and a layer holding a polygon read the lattice sum since that day. Under the default settings, against the same solve held on the measure of §1c, T moved by -1.18e-4, +1.55e-6 and +9.29e-6 at orders (5, 5), (9, 9) and (13, 13) on a block with a strip painted over it; by -1.06e-4, +1.07e-5 and +1.11e-5 on a circle painted inside a square; by +4.36e-5, +7.44e-6 and -2.10e-6 on a circle painted across the edge of a turned rectangle; by +4.82e-5, -1.96e-5 and +3.47e-7 on a triangle; by -6.82e-6, +1.15e-7 and -2.57e-7 on an L-shaped polygon; and by -8.95e-7, -9.81e-7 and +1.62e-7 on a triangle and a circle apart (`studies/rcwa/normal_field_lattice_sum/measure_change.py --part default`). A layer with a curve solves faster, since the near part covers an eighth of the radius the measure of §1c integrated over: the circle in the square took 3.8, 6.4 and 21.4 s at those orders against 59.4, 60.7 and 78.6 s, and the triangle beside a circle 2.8, 5.8 and 21.4 s against 55.1, 57.3 and 75.8 s (NumPy, four cores). A painted layer in its own cell and in a 2 x 2 supercell with the samples shared now differs by rounding under the default (5.6e-14 at orders (2, 2) on a circle painted over a turned box, where the measure of §1c gives 6.2e-5), and a painting answers the same under the two settings to 1e-12 (`tests/rcwa/test_interfaces_lattice_sum.py`). A layer of disjoint rectangles, circles and ellipses never reaches the route and did not move.
+
+Not measured: lossy or metallic materials, s polarisation, orders above 17, macOS and Windows. The blend width `ell` of §1d and the distance within which a sample reads as on an interface are still lengths of the cell, and so is the sample grid.
+
+`tests/rcwa/test_normal_field_lattice_sum.py` checks the kernel's transform and the near weight against quadrature of their definitions, the series against its terms written one by one over the whole reciprocal plane, the field against the direct sum, the radius and the cell at the tolerances above, the live pairs, JAX, PyTorch and float32. `tests/rcwa/test_integrated_normal_live_pairs.py` checks that the tile size does not move a bit under either measure. `tests/rcwa/test_interfaces_lattice_sum.py` checks the solves: the supercell with shared samples to 1e-11, the four closing slivers to 1e-9, and that a painted layer and a polygon layer under the default read this measure while a layer of disjoint shapes never reaches the route. `studies/rcwa/normal_field_lattice_sum/` holds the generator of the stored coefficients and the two measurements cited here.
 
 ## 2. A face the fold cannot merge is refused, not built — FIXED (2026-09-06)
 
@@ -1340,7 +1408,7 @@ has no gradient. The normal there is whatever `_hypot_safe` leaves, and a one-ul
 arbitrarily. Every backend reads the same value unnudged. This is a degeneracy of one instance,
 not a tie between two, and it is not changed here.
 
-## 9. The cases, A to L, as of 2026-09-11
+## 9. The cases, A to L, as of 2026-09-11; rows updated through 2026-10-01
 
 The letters are the design's. "Exact" means the field equals the geometry's on the interface
 set; a band error is against `overlap.interfaces_of` over 1.5 pixels at N = 512, and the gate a
@@ -1409,8 +1477,8 @@ What does work, in order of how little it asks you to trust:
 The piece field carries its own harness: `tests/rcwa/test_gamma_field.py::test_the_mutant_is_killed`
 applies each mutant to the source (`gamma_instruments.mutated`, which says DID-NOT-APPLY and
 NO-OP out loud and restores by md5), reloads, and asserts that the named instrument fails —
-the flush substitution, the pair substitution, the tie and its axis, one face family's image
-list (killed by the L box and its transpose through the oracle band), the coverage union, and
+the flush substitution, the pair substitution, the tie and its axis, the image lists of the u
+and of the v face family (killed by the L box and its transpose through the oracle band), the coverage union, and
 the blend exponent. The second half added its own: the seam sign forced opposed (killed by the
 K scene turned with its cell, whose seam axis the tie's `(1, 0)` fallback is 17 deg from -- a
 mutant of the record's sign, which the seam contrast retired on 2026-09-11, §8e; the three sign
@@ -1428,7 +1496,7 @@ against and `engine` imported by name, so a reload would leave two classes of th
 process. Fourteen then; the verifiers' round added eight more -- the self substitution keyed by
 instance alone (the double-covered face), the arc ring dropped and the ring picking by the
 algebraic distance (the ellipse that leaves its cell), the sign window always open, the sign
-keyed on either piece and the run window built from the partner's half-length (the A|B|C
+keyed on the p piece, the sign keyed on the q piece and the run window built from the partner's half-length (the A|B|C
 scene and the column above the K seam's end), and the cross-pair substitution removed (the
 off-centre stacked bars, exact) -- twenty-two, all killed, none DID-NOT-APPLY. The reduced basis
 (§8c) added two: the replay folding on the basis as given (killed by the 693 circle on the
@@ -1466,6 +1534,160 @@ with a one — but `P * round(s * 1)` is still zero when `P` is zero, so the mut
 never fires" was first written with its before and after identical, which the harness reported as
 a no-op rather than counting as a kill. A mutation that does not apply, or applies to nothing, is
 indistinguishable from a passing test unless the harness says so out loud.
+
+## 10. Copies of one shape in a supercell are a different description (2026-11-24)
+
+Measured 2026-11-24 in a shared cloud container (four logical cores of an Intel Xeon at 2.10 GHz;
+the `--part cause` runs on one at 2.30 GHz), NumPy, float64. The instrument and its
+printed output are in `studies/rcwa/supercell_normal_field/`.
+
+**What.** The closed-form field (`shape_normal_method='per_shape'`, the default) treats the
+periodic images of one shape and different shapes differently. For one shape it takes the normal
+of the nearest image, switching on the Voronoi boundary between images (`_round_instances`); it
+blends different shapes by the ratio weights `(d_min / d) ** 4` (`_piece_field`, both in
+`src/wavebit/rcwa/_engine/parametric.py`; the blend is §8a). A primitive cell holding one pillar
+is one piece. The same array written as the supercell `(N*a1, a2)` holding N copies of the pillar
+is N pieces, and a neighbour that was an image becomes a different shape. At the interfaces the two
+fields agree; between the pillars they do not. The structure, the retained primitive orders and
+the permittivity coefficients are the same in both cells, so the normal field is the only input
+that differs.
+
+**How far.** TiO2 pillars (n = 2.43) on fused silica, hexagonal pitch 350 nm, height 600 nm,
+diameter 150 nm, 532 nm, normal incidence, s. The supercell keeps `|m| <= N*M, |n| <= M`, which
+contains the primitive cell's `|m|, |n| <= M`.
+
+N = 4 against the primitive cell: the difference in T, and in the zero-order phase in radians.
+*Laurent* is `factorization='laurent'`; *interfaces* is `shape_normal_method='interfaces'`.
+
+| | T, M = 3 | phase, M = 3 | T, M = 4 | phase, M = 4 |
+| --- | --- | --- | --- | --- |
+| default NVF | -3.3e-5 | +1.2e-2 | -7.1e-5 | +7.3e-3 |
+| Laurent | -1.9e-15 | +3.1e-14 | -1.4e-15 | +2.0e-13 |
+| interfaces (the lattice sum of §1e, since 2026-11-29) | +1.6e-8 | -1.4e-6 | +1.1e-8 | -1.2e-6 |
+| interfaces on the measure of §1c (until then) | +3.7e-7 | -6.1e-4 | +3.2e-7 | +5.5e-5 |
+
+Laurent's rule reads no normal field, and with it the two cells agree to rounding. The default
+NVF difference does not move with the field's sample grid: -3.22e-5, -3.28e-5 and -3.28e-5 in T at
+`shape_nvf_grid_size` 512, 1024 and 2048. The field itself, evaluated at the same physical points
+by the builder the solve uses (241 x 241 points over one primitive cell about a pillar):
+
+| from the nearest pillar boundary | largest angle (deg) | mean angle (deg) |
+| --- | --- | --- |
+| 0–1 nm | 0.000 | 0.000 |
+| 1–5 nm | 0.000 | 0.000 |
+| 5–20 nm | 0.028 | 0.002 |
+| 20–60 nm | 87.5 | 1.0 |
+| 60–200 nm | 90.0 | 13.4 |
+
+The primitive cell's field is the radial normal of the nearest pillar image at all but 56 of the
+58081 points, 55 of them within 1 nm of equidistant from two pillars and one at a pillar's centre.
+The four pillars of the supercell carry the same field as each other.
+
+Both cells converge to one value. For N = 2 against the primitive cell at M = 3 to 9, with the
+primitive cell at M = 14 as the reference:
+
+| M | T(1) - ref | T(N=2) - ref | T(N=2) - T(1) | phase difference (rad) |
+| --- | --- | --- | --- | --- |
+| 3 | +3.2e-4 | +4.7e-4 | +1.5e-4 | -7.3e-3 |
+| 4 | +4.2e-4 | +4.4e-4 | +1.3e-5 | -1.3e-3 |
+| 5 | +1.9e-4 | +1.3e-4 | -6.0e-5 | +2.0e-3 |
+| 6 | +1.9e-4 | +1.7e-4 | -2.8e-5 | +3.4e-3 |
+| 7 | +5.9e-5 | +8.1e-5 | +2.2e-5 | +9.2e-4 |
+| 8 | +7.2e-5 | +9.1e-5 | +1.8e-5 | -1.2e-3 |
+| 9 | +3.5e-5 | +4.1e-5 | +5.3e-6 | -1.8e-3 |
+
+The gap in T is the size of each cell's own distance from the reference, changes sign, and falls
+from 1.5e-4 to 5.3e-6. The phase gap stays between 9e-4 and 7.3e-3 rad over this range. The
+reference is the primitive cell itself, so this shows a common limit, not its value.
+
+**Under `'interfaces'`, on the measure of §1c.** This is what the setting read until 2026-11-29,
+and what the default's painted layers and polygons read until 2026-11-30; no solve reads it now,
+and `--part cause` holds its solves on that measure. The boundary-integral field of §1c neither picks nor blends shapes, yet
+two of its inputs are read off the cell rather than the structure. Its kernel radius R is half the
+longest diagonal of the reduced cell: 303.109 nm for the primitive cell, 630.971 nm for the
+supercell, whose reduced basis is `(4*a1 + 2*a2, a2)`. Its sample grid is `shape_nvf_grid_size`
+per side of the cell, so the supercell takes a quarter of the samples per primitive period along
+`a1`. `--part cause` solves the primitive cell with neither, one or both of the supercell's inputs,
+and the supercell with the primitive cell's R, and compares the projector coefficients each solve
+builds at the primitive orders. R(1) and R(4) are the radii of the primitive cell and the
+supercell; grid / 4 keeps 1024 samples along `a2` and takes 256 along `a1`, the supercell's
+density. Each row is the difference from the primitive cell as it runs by default; *coefficient* is
+the largest difference over the three projector coefficient arrays (`n_u**2`, `n_u*n_v`,
+`n_v**2`), with the largest difference of their constant terms in brackets.
+
+At M = 3:
+
+| arm | T | phase | coefficient |
+| --- | --- | --- | --- |
+| supercell | +3.739e-7 | -6.129e-4 | 1.1e-2 (4.3e-7) |
+| primitive, R(4) | +3.582e-7 | -6.116e-4 | 1.1e-2 (1.5e-14) |
+| primitive, grid / 4 | +1.573e-8 | -1.359e-6 | 5.5e-7 (4.3e-7) |
+| primitive, R(4), grid / 4 | +3.739e-7 | -6.129e-4 | 1.1e-2 (4.3e-7) |
+| supercell, R(1) | +1.573e-8 | -1.359e-6 | 5.5e-7 (4.3e-7) |
+
+At M = 4, with the coefficient column as at M = 3 to the digits shown:
+
+| arm | T | phase |
+| --- | --- | --- |
+| supercell | +3.165e-7 | +5.486e-5 |
+| primitive, R(4) | +3.052e-7 | +5.604e-5 |
+| primitive, grid / 4 | +1.133e-8 | -1.184e-6 |
+| primitive, R(4), grid / 4 | +3.165e-7 | +5.486e-5 |
+| supercell, R(1) | +1.133e-8 | -1.184e-6 |
+
+Given both of the supercell's inputs, the primitive cell reproduces the supercell to 1.3e-14 in T,
+9e-14 in the zero-order amplitude and 6e-17 in the projector coefficients; given the primitive
+cell's R, the supercell reproduces the primitive cell on the coarser grid to 5.6e-14, 3.5e-13 and
+3e-17. With these two inputs matched nothing else differs between the cells. The radius carries 96%
+of the difference in T and nearly all of the phase: the wider kernel moves projector coefficients
+by up to 1.1e-2 and leaves the constant terms alone. The grid carries the rest; it moves the
+coefficients by up to 5.5e-7, the constant terms by 4.3e-7. The two parts add: their interaction is
+at most 2e-11 in T. Each arm took 18 to 523 s here; the run takes
+about 40 minutes.
+
+**Under `'interfaces'` now.** The lattice sum of §1e has no radius to read off the cell, so the
+radius part is gone and the sample grid's part is what is left. `--part lattice_sum` solves the
+primitive cell, the supercell, and the primitive cell on the supercell's sampling (grid / 4 along
+`a1`), measured 2026-11-30 on four logical cores of an Intel Xeon at 2.10 GHz (the first two rows
+read the same on 2026-11-29, before ρ was halved; the third is rounding and read -5.8e-15,
++9.2e-14, +1.1e-14 and +1.0e-14):
+
+| difference | T, M = 3 | phase, M = 3 | T, M = 4 | phase, M = 4 |
+| --- | --- | --- | --- | --- |
+| supercell minus primitive | +1.577e-8 | -1.358e-6 | +1.133e-8 | -1.183e-6 |
+| primitive on grid / 4 minus primitive | +1.577e-8 | -1.358e-6 | +1.133e-8 | -1.183e-6 |
+| supercell minus primitive on grid / 4 | +4.7e-15 | +4.5e-14 | +1.3e-15 | -1.1e-13 |
+
+The supercell differs from the primitive cell by what the coarser sampling alone does to the
+primitive cell, and on one sampling the two cells agree to rounding: within 4.7e-15 in T, 8.8e-14
+in the zero-order amplitude and 1.0e-14 in the projector coefficients at the primitive orders. The
+first two rows are the grid rows of the tables above to 0.3%. A pair of solves takes about 20 s
+(about 90 s on 2026-11-29), where the measure of §1c took about eight minutes.
+
+**How to tell.** Any comparison, under the default NVF, between descriptions of one structure that
+split it into a different number of shapes per period: a supercell against its primitive cell, as
+in the anchor of [the deflector study](deflector-supercell.md), or copies of a shape against one
+shape with its images. The difference is at the truncation error, so it looks like convergence.
+
+**What to do.** Compare at matched descriptions, or at orders where both have converged. When the
+comparison itself is the point, `factorization='laurent'` makes the two cells agree exactly, at
+the cost of its slower convergence on high-contrast boundaries.
+`shape_normal_method='interfaces'` reads no length of the cell and leaves only its sample grid's
+share, 1.6e-8 and 1.1e-8 in T here: `shape_nvf_grid_size` counts samples per side of the cell, so the
+supercell samples each pillar more coarsely. An N x N supercell at N times the grid shares its
+samples with the primitive cell and then agrees with it to rounding (§1e); an `(N*a1, a2)` supercell
+cannot, since the grid is one number. The setting is experimental and slower than the default on
+curved shapes (about 20 s per pair of solves here).
+
+**Status.** Open for the default. The answers are not wrong; they are two truncations of one limit.
+Whether the closed form should blend a shape's own images the way it blends different shapes, which
+would make its field independent of the description and would also change every closed-form answer
+at the truncation level, is a design question this entry does not decide. The radius question is
+settled for `'interfaces'`: on 2026-11-29 its measure lost the radius (§1e), which removed that part
+of the difference and moved every `'interfaces'` answer at the truncation level. The default's
+painted layers and polygons followed on 2026-11-30, which moved the default's answers on those
+layers at the same level; a layer the closed form builds did not move. The grid part comes from sampling each cell
+on its own grid; how it falls with the grid size is not measured here.
 
 ## Explicit Cartesian alternative for rectangular contacts
 

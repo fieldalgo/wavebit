@@ -16,8 +16,6 @@ from wavebit.rcwa._engine.stretch import Axis, Stretch, plane_wave_matrix
 
 P, H = 400.0, 150.0
 METAL = -20 + 1.5j
-# The option is experimental and warns at each solve; the test at the end pins that.
-pytestmark = pytest.mark.filterwarnings('ignore::wavebit.rcwa.diagnostics.ExperimentalWarning')
 
 
 def _problem(material=12.25, size=(200.0, 200.0), center=None, wavelength=900.0, theta=0.0, phi=0.0,
@@ -139,6 +137,41 @@ def test_an_edge_that_is_no_wall_is_not_stretched():
     assert not stretch.x.identity and stretch.y.identity
 
 
+def _rectangle(x0, x1, y0, y1, material=METAL):
+    return {'type': 'rectangle', 'lx': x1 - x0, 'ly': y1 - y0, 'cx': (x0 + x1) / 2, 'cy': (y0 + y1) / 2,
+            'material': material}
+
+
+@pytest.mark.parametrize('shapes, walls', [
+    # a block, and the same block written as two rectangles that touch at x = 0
+    ([_rectangle(-100, 100, -100, 100)], ([100.0, 300.0], [100.0, 300.0])),
+    ([_rectangle(-100, 0, -100, 100), _rectangle(0, 100, -100, 100)], ([100.0, 300.0], [100.0, 300.0])),
+    # the block cut by the cell's corner into four, the cut edges on the cell's edges
+    ([_rectangle(46, 200, 30, 200), _rectangle(-200, -154, 30, 200), _rectangle(46, 200, -200, -170),
+      _rectangle(-200, -154, -200, -170)], ([246.0, 46.0], [230.0, 30.0])),
+    # touching rectangles of two materials keep the wall where they touch
+    ([_rectangle(-100, 0, -100, 100), _rectangle(0, 100, -100, 100, 12.25)],
+     ([100.0, 200.0, 300.0], [100.0, 300.0])),
+    # a rectangle inside another: of the same material it is no wall, of another it is
+    ([_rectangle(-100, 100, -100, 100), _rectangle(-50, 50, -50, 50)], ([100.0, 300.0], [100.0, 300.0])),
+    ([_rectangle(-100, 100, -100, 100), _rectangle(-50, 50, -50, 50, 12.25)],
+     ([100.0, 150.0, 250.0, 300.0], [100.0, 150.0, 250.0, 300.0])),
+    # a T: where its two rectangles touch, metal meets air above and below the narrow one
+    ([_rectangle(-120, 0, -100, 100), _rectangle(0, 80, -50, 50)],
+     ([80.0, 200.0, 280.0], [100.0, 150.0, 250.0, 300.0])),
+])
+def test_a_wall_is_an_edge_with_two_materials_beside_it(shapes, walls):
+    """Two rectangles of one material that touch make no wall where they touch.
+
+    Before 2026-11-28 every rectangle edge was a wall, so a block written as two touching
+    rectangles was solved on other coordinates than the block (``R`` -9.9e-4, the field 4.9% at
+    order 12), and a block across the cell's edge, which has to be written as the rectangles the
+    edges cut it into, got walls on the cell's edges.
+    """
+    found = rectilinear.wall_positions([{'shapes': shapes, 'background': 1.0}], [[P, 0.0], [0.0, P]])
+    assert tuple(sorted(w) for w in found) == tuple(sorted(w) for w in walls)
+
+
 # --------------------------------------------------------------------------- limits and invariants
 
 
@@ -191,6 +224,85 @@ def test_moving_the_rectangle_in_the_cell_moves_nothing_else(material):
     assert np.abs(a - b).max() < 1e-7 * np.abs(a).max()
 
 
+def _blocks(rectangles):
+    return [rcwa.Layer(thickness=H, regions=[rcwa.Region(
+        geometry=rcwa.Rectangle(size=(x1 - x0, y1 - y0), center=((x0 + x1) / 2, (y0 + y1) / 2)),
+        material=Material(epsilon=METAL)) for x0, x1, y0, y1 in rectangles])]
+
+
+def test_a_block_written_as_touching_pieces_is_the_block():
+    """The 200 nm metal block at theta 20 deg, as one rectangle, as two touching at x = 0, and
+    moved by (146, 130) nm across the cell's corner as the four rectangles the edges cut it into
+    (until 2026-11-28 a rectangle could not cross the cell's edge): the same walls, so the same solve -- ``R`` and
+    ``T`` to 1e-9 and the field, moved back with the Bloch phase, to 1e-8 of its largest value.
+    At order 12 the three agree to 4e-11 and 5e-10. Before 2026-11-28 the joins were walls and the
+    moved block's field was 6.7% from the block's at order 12."""
+    theta, shift = np.radians(20.0), (146.0, 130.0)
+    kx = 2 * np.pi / 900.0 * np.sin(theta)
+    x, y = np.linspace(-190, 190, 9), np.linspace(-185, 185, 7)
+    solves = {
+        'one': (_blocks([(-100, 100, -100, 100)]), (0.0, 0.0)),
+        'two': (_blocks([(-100, 0, -100, 100), (0, 100, -100, 100)]), (0.0, 0.0)),
+        'four': (_blocks([(46, 200, 30, 200), (-200, -154, 30, 200), (46, 200, -200, -170),
+                          (-200, -154, -200, -170)]), shift),
+    }
+    totals, fields = {}, {}
+    for name, (layers, (dx, dy)) in solves.items():
+        result = _run(_problem(METAL, layers=layers, theta=theta), orders=(6, 6))
+        totals[name] = _totals(result)
+        xs, ys = x + dx, y + dy
+        folded_x, folded_y = (xs + P / 2) % P - P / 2, (ys + P / 2) % P - P / 2
+        field = np.asarray(result.field(x=folded_x, y=folded_y, z=[75.0]).values)
+        # E at the unfolded point is the folded one times the Bloch phase; the moved structure's
+        # field at x + dx is the block's at x times exp(i kx dx)
+        fields[name] = field * np.exp(1j * kx * (xs - folded_x - dx))[None, None, None, :, None]
+    for name in ('two', 'four'):
+        assert totals[name] == pytest.approx(totals['one'], abs=1e-9)
+        assert np.abs(fields[name] - fields['one']).max() < 1e-8 * np.abs(fields['one']).max()
+
+
+#: A rectangle written across the cell's edge, and the rectangles the edges cut it into: across
+#: x, across the corner, and as long as the period across x (two pieces that touch).
+ACROSS = {
+    'x': ([(46, 246, -100, 100)], [(46, 200, -100, 100), (-200, -154, -100, 100)]),
+    'corner': ([(46, 246, 30, 230)], [(46, 200, 30, 200), (-200, -154, 30, 200), (46, 200, -200, -170),
+                                      (-200, -154, -200, -170)]),
+    'period': ([(-110, 290, -80, 80)], [(-110, 200, -80, 80), (-200, -110, -80, 80)]),
+}
+
+
+@pytest.mark.parametrize('slope', [None, 0.02])
+@pytest.mark.parametrize('case', sorted(ACROSS))
+def test_a_rectangle_across_the_cell_edge_is_the_rectangles_the_edges_cut_it_into(case, slope):
+    """Until 2026-11-28 such a rectangle was refused and had to be written as its pieces; it is
+    now cut into them (``rectilinear._primal_axes``), so the solve is the pieces' solve, with and
+    without the stretch: the same walls, ``R`` and ``T`` to 1e-10 and the field to 1e-8 of its
+    largest value (criterion written before measuring). Measured: the same numbers to the last
+    bit across one edge and the corner, 1.5e-12 as long as the period."""
+    theta = np.radians(20.0)
+    x, y = np.linspace(-190, 190, 9), np.linspace(-185, 185, 7)
+    whole, pieces = ACROSS[case]
+    walls = [rectilinear.wall_positions([{'shapes': [_rectangle(*r) for r in rects], 'background': 1.0}],
+                                        [[P, 0.0], [0.0, P]]) for rects in (whole, pieces)]
+    assert tuple(sorted(w) for w in walls[0]) == tuple(sorted(w) for w in walls[1])
+    totals, fields = [], []
+    for rects in (whole, pieces):
+        result = _run(_problem(METAL, layers=_blocks(rects), theta=theta), orders=(6, 6), slope=slope)
+        totals.append(_totals(result))
+        fields.append(np.asarray(result.field(x=x, y=y, z=[75.0]).values))
+    assert totals[0] == pytest.approx(totals[1], abs=1e-10)
+    assert np.abs(fields[0] - fields[1]).max() < 1e-8 * np.abs(fields[1]).max()
+
+
+def test_a_rectangle_longer_than_the_period_is_refused_for_what_it_is():
+    """It runs into its own image, as NVF and Laurent's shape builders say; until 2026-11-28 it
+    was refused as a rectangle across the cell's edge."""
+    problem = _problem(METAL, size=(450.0, 200.0))
+    for numerics in (_numerics(slope=None), _numerics()):
+        with pytest.raises(ValidationError, match='longer than the period along x.*own periodic image'):
+            rcwa.run(problem, numerics=numerics)
+
+
 @pytest.mark.parametrize('wavelength, theta, phi, polarization, orders', [
     (900.0, 0.0, 0.0, 'p', 1), (900.0, np.deg2rad(20), np.deg2rad(30), 's', 1),
     (350.0, 0.0, 0.0, 'p', 5), (350.0, np.deg2rad(20), 0.0, 'p', 4)])
@@ -233,14 +345,16 @@ def test_a_grating_uniform_along_y_converges_to_what_the_unstretched_solve_appro
 
 
 @pytest.mark.parametrize('backend', ['jax', 'torch'])
-@pytest.mark.parametrize('material, wavelength', [(12.25, 900.0), (METAL, 350.0)])
-def test_the_backends_agree(backend, material, wavelength):
+@pytest.mark.parametrize('material, wavelength, center', [(12.25, 900.0, (20.0, -10.0)), (METAL, 350.0, (20.0, -10.0)),
+                                                          (METAL, 350.0, (146.0, 130.0))])
+def test_the_backends_agree(backend, material, wavelength, center):
     if backend == 'jax':
         jax = pytest.importorskip('jax')
         jax.config.update('jax_enable_x64', True)
     else:
         pytest.importorskip('torch')
-    problem = _problem(material, size=(250.0, 150.0), center=(20.0, -10.0), wavelength=wavelength,
+    # (146, 130): across the cell's corner, cut into four
+    problem = _problem(material, size=(250.0, 150.0), center=center, wavelength=wavelength,
                        theta=np.deg2rad(20), phi=np.deg2rad(30))
     x, y = np.linspace(-190, 190, 7), np.linspace(-170, 170, 5)
     results = [rcwa.run(problem, numerics=_numerics(orders=(5, 5)), backend=name) for name in ('numpy', backend)]
@@ -261,7 +375,7 @@ def test_the_option_is_off_by_default_and_reported_when_set():
     report = rcwa.check(_problem(), numerics=_numerics())
     assert not report.issues and report.resolved['wall_resolution'] == 0.02
     assert rcwa.check(_problem(), numerics=_numerics(slope=None)).resolved['wall_resolution'] is None
-    # Eager only for now: which orders propagate, and a field's sample points, are read as numbers.
+    # On NumPy: no transforms and no gradients. JAX and PyTorch are in test_wall_resolution_transforms.
     assert report.capabilities['eager'] and not report.capabilities['jit'] and not report.capabilities['vmap']
     assert not report.capabilities['material_gradients']
 
@@ -301,6 +415,29 @@ def test_what_is_not_implemented_is_refused_by_name(problem, numerics, said):
     assert code == 'rcwa.unsupported' and said in message
 
 
+@pytest.mark.parametrize('backend', ['numpy', 'jax', 'torch'])
+@pytest.mark.parametrize('layers', [None, [rcwa.Layer(thickness=H, regions=[rcwa.Region(
+    geometry=rcwa.Circle(radius=100.0), material=Material(epsilon=METAL))])]], ids=['rectangle', 'circle'])
+def test_single_precision_is_refused_by_name(backend, layers):
+    """Measured 2026-11-28 against the wide finite-element table (the validation page): at single
+    precision the stretched solve missed its criteria by up to a few percent, and at order 12 on the
+    circle refused a half-space. The rounding the stretch amplifies is in the solve, not its tables.
+    """
+    if backend != 'numpy':
+        pytest.importorskip(backend)
+    problem, numerics = _problem(METAL, layers=layers), _numerics()
+    report = rcwa.check(problem, numerics=numerics, backend=backend, precision='single')
+    assert [issue.code for issue in report.issues] == ['rcwa.unsupported']
+    with pytest.raises(UnsupportedFeatureError) as caught:
+        rcwa.run(problem, numerics=numerics, backend=backend, precision='single')
+    assert caught.value.code == 'rcwa.unsupported' and "precision='single'" in str(caught.value)
+    # The default solve at single precision is not affected, nor the stretch at double.
+    assert not rcwa.check(problem, numerics=rcwa.Numerics(orders=(4, 4)), backend=backend,
+                          precision='single').issues
+    if backend == 'numpy':
+        assert not rcwa.check(problem, numerics=numerics).issues
+
+
 def test_the_result_refuses_what_a_stretched_solve_does_not_hold():
     result = _run(_problem(METAL))
     with pytest.raises(UnsupportedFeatureError) as caught:
@@ -329,16 +466,12 @@ def test_a_spacer_layer_gives_the_field_above_the_structure():
     assert np.abs(fields[0] - fields[1]).max() < 1e-9 * np.abs(fields[1]).max()
 
 
-def test_a_stretched_solve_warns_that_it_is_experimental_and_a_refusal_does_not():
+def test_a_stretched_solve_does_not_warn():
+    """The option is stable (2026-11-22): neither a solve nor a refusal warns."""
     import warnings
     from wavebit.rcwa.diagnostics import ExperimentalWarning
-    with pytest.warns(ExperimentalWarning, match='wall_resolution is experimental') as caught:
-        _run(_problem(), orders=(2, 2))
-    assert len(caught) == 1 and caught[0].filename == __file__          # on the calling line
     with warnings.catch_warnings():
         warnings.simplefilter('error', ExperimentalWarning)
-        _run(_problem(), orders=(2, 2), slope=None)                      # the default says nothing
-        with pytest.raises(UnsupportedFeatureError):                     # and a refusal raises, unwarned
-            _run(_problem(), orders=(2, 2), algorithm='etm')
-        warnings.simplefilter('ignore', ExperimentalWarning)             # the one category silences it
         _run(_problem(), orders=(2, 2))
+        with pytest.raises(UnsupportedFeatureError):
+            _run(_problem(), orders=(2, 2), algorithm='etm')

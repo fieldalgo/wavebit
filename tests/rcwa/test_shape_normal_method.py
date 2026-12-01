@@ -10,6 +10,12 @@ What is pinned here: the option is honoured where it is read and refused where i
 default is unchanged bit for bit; under ``'interfaces'`` the two descriptions agree to
 round-off and the routing step is gone; a frozen record says which method it was taken under
 and refuses the other; the option survives a job and a JAX trace.
+
+The boundary route reads the interfaces through the lattice sum, which has no length of the
+cell in it: under ``'interfaces'`` since 2026-11-29 and under the default since 2026-11-30
+(``tests/rcwa/test_interfaces_lattice_sum.py``). Between those dates a layer the default
+painted kept the compact measure and answered differently under the two methods; a painting
+answers alike under them again.
 """
 import json
 
@@ -71,7 +77,9 @@ def test_under_interfaces_tiles_and_a_painting_of_one_structure_agree():
     assert gap(answers(TILES, default), answers(PAINTING, default)) > 1e-5
     tiles, painting = answers(TILES, INTERFACES), answers(PAINTING, INTERFACES)
     assert gap(tiles, painting) < 1e-12
-    # and the painting itself was always built on the interfaces: the switch does not move it
+    # The painting is built on its interfaces under both methods, through one measure: the
+    # switch does not move a painting. (From 2026-11-29 to 2026-11-30 the default kept the
+    # compact measure there and the two differed by 9.0e-5 on this one.)
     assert gap(painting, answers(PAINTING, default)) < 1e-12
     assert abs(np.sum(tiles[0]) + np.sum(tiles[1]) - 1.) < 1e-12
 

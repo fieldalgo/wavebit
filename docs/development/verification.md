@@ -156,6 +156,14 @@ one issue that lists the changes and links to a pull request from that branch. A
 opens that pull request: Actions may not open pull requests in this repository, and one its
 token opened would run no CI.
 
+The distribution environment is installed into each runner's own Python, and the macOS and
+Windows images ship some distributions of their own (certifi and packaging, for example).
+Its newest-release install therefore upgrades every requirement and dependency
+(`--upgrade --upgrade-strategy eager`): otherwise a system keeps the image's version, and the
+three systems' records disagree and cannot be combined into one file. A refresh that fails
+opens or comments on its own issue, which the next successful refresh closes; a daily run
+does not refresh, so it leaves that issue alone.
+
 A version moves only through that pull request. Its required CI is the full validation on the
 new versions, including macOS and Windows. Merge it when it is green. If it is red, close it:
 the recorded versions stay, and the next refresh offers newer ones. To land part of it, keep
@@ -223,6 +231,24 @@ the job limits are 120 minutes per shard. Measured durations guide balancing;
 actual elapsed times still depend on collection, compilation and worker scheduling. Source-mutating
 cases within a shard run in the runner's separate serial snapshot, not in the shared
 parallel checkout.
+
+A test that needs most of a runner's memory by itself is marked `memory_heavy`. The runner
+holds such tests back from the workers and runs them afterwards in a third phase, `memory`:
+one process, no workers, one test at a time, once the parallel phase has exited and given its
+memory back. They stay in their shard, keep their shard unit and their row in the timing
+table, and resume like any other test. The mark is for a measured peak, not a guess. Run the
+test alone and read its peak resident memory (kilobytes on Linux, which this converts):
+
+```shell
+python -c "import resource, subprocess, sys; subprocess.run([sys.executable, '-m', 'pytest', '-q', sys.argv[1]]); print(round(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss / 2**20, 2), 'GB')" "tests/rcwa/test_file.py::test_name[case]"
+```
+
+Mark it when that is above about 4 GB, a quarter of the 16.4 GB runner that two workers
+share. A parametrized test marks only its heavy cases, with
+`pytest.param(..., marks=pytest.mark.memory_heavy)`. On 2026-11-21 runners were shut down,
+with no failed test, in two first-order exceptional-point tests that peaked at 9.4 and 7.1 GB
+alone then: main was red on 3 commits in a row, and a pull request that changed 2 Markdown
+files lost a shard to it. Since 2026-11-22 the same two peak at 4.6 and 3.4 GB.
 
 GitHub artifacts `verification-default-N` and `verification-slow-N` retain each shard's
 JSON receipts and inventories, JSONL events, JUnit XML and logs. The writable source

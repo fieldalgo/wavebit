@@ -37,7 +37,7 @@ FDTD 모듈에는 자체 선언(`fdtd.Problem`, `fdtd.Scene`, `fdtd.Numerics` �
   선언 자체의 생성자를 뜻합니다. *check 시*는 `rcwa.check`가 이를 보고하고
   `rcwa.prepare`와 `rcwa.run`이 예외를 일으킨다는 뜻이며, *prepare 시*와 *run 시*는 그보다 앞선 어떤 단계도
   이를 보지 못한다는 뜻입니다.
-* **모든 재료는 재료 모델입니다** -- `Material`, `ConductiveMaterial`,
+* **모든 재료는 재료 모델입니다** -- `Material`, `ConductiveMaterial`, `Bruggeman`,
   `DispersiveMaterial` 또는 `TabulatedMaterial` -- 절대 맨 숫자가 아닙니다. 그 `epsilon`은
   굴절률이 아니라 상대 유전율이며(`eps_from_refractive_index`가 변환합니다), 맨
   `3.5`는 어느 쪽으로도 읽히지 않고 check 시 `material.type`으로 거부됩니다.
@@ -79,7 +79,7 @@ FDTD 모듈에는 자체 선언(`fdtd.Problem`, `fdtd.Scene`, `fdtd.Numerics` �
 
 | 필드 | 기본값 | 받는 값 | 거부하는 값 |
 | --- | --- | --- | --- |
-| `layers` | `()` | `rcwa.Layer`의 튜플, **아래에서 위로**. 아래 계면이 `z = 0`입니다. 빈 적층은 계면 하나입니다 | `Layer`가 아닌 모든 것: `stack.layers`, 생성 시. 영역 층 옆의 래스터 층: `rcwa.mixed_layer_encoding`, check 시 |
+| `layers` | `()` | `rcwa.Layer`와 `rcwa.ProfiledLayer`의 튜플, **아래에서 위로**. 아래 계면이 `z = 0`입니다. 빈 적층은 계면 하나입니다 | 그 밖의 모든 것: `stack.layers`, 생성 시. `ProfiledLayer` 옆의 래스터 층: `layer.profile_raster`, check 시. 영역 층 옆의 래스터 층: `rcwa.mixed_layer_encoding`, check 시 |
 | `top` | `Material(epsilon=1.)` | 위쪽 반공간의 재료 모델. 수동 이중 음수 매질(`Re(eps) < 0`, `Re(mu) < 0`)은 빛이 들어오는 쪽이든 아니든 어느 쪽에서도 계산됩니다. [음의 굴절률 매질](../theory/rcwa/negative-index-media.md)을 보세요 | 맨 숫자: `material.type`. 전파하는 능동 이중 음수 매질(`Re(eps*mu) > 0`이고, `Im(eps) < 0` 또는 `Im(mu) < 0`): `rcwa.invalid`, 둘 다 check 시 |
 | `bottom` | `Material(epsilon=1.)` | 아래쪽 반공간, 같은 방식으로 읽음 | `top`과 같음 |
 | `period` | `lattice`가 주어지지 않으면 `(1., 1.)` | `(Lx, Ly)`: 양수이고 유한한 실수 길이 두 개. 셀의 축 정렬 표기 | `lattice` 옆에서: `stack.cell_ambiguous`, 생성 시. 스칼라, `dict` 또는 양수가 아닌 길이: `stack.period`, check 시 |
@@ -101,12 +101,23 @@ FDTD 모듈에는 자체 선언(`fdtd.Problem`, `fdtd.Scene`, `fdtd.Numerics` �
 | `epsilon` | `None` | 모양이 `(Ny, Nx)`인 표본화된 상대 유전율 래스터, 복소수 허용. 행 하나는 1D 격자이며, `(Ny, Nx, 3, 3)`은 픽셀마다 텐서를 담습니다. 한 적층의 모든 래스터 층은 같은 모양입니다 | 배열 안의 `Material` 객체, 또는 모양이 다른 래스터 층: `rcwa.invalid`, check 시. 그 밖의 모양(1D, 3D, 빈 배열 또는 0차원 배열, 또는 `(Ny, Nx, 2, 2)`): 기대한 모양과 실제 모양을 담은 `layer.raster_shape`, check 시. NaN 또는 무한대 표본: `problem.nonfinite`, check 시. 어느 픽셀에서든 0인 `eps_zz`, 또는 역수가 실행 정밀도에서 오버플로하는 값(배경이나 영역 재료에도 해당): `rcwa.zero_permittivity`, check 시 |
 | `mu` | `None` | `epsilon` 옆의 상대 투자율 래스터, 같은 모양. 영역 층에서 투자율은 각 `Material`에 속합니다 | `epsilon` 없이: `layer.mu_without_raster`, 생성 시. `(Ny, Nx)` 또는 `(Ny, Nx, 3, 3)`이 아닌 모양, 또는 `epsilon`과 다른 `(Ny, Nx)`(어느 쪽이든 픽셀마다 텐서를 담을 수 있음): `stack.layers[i].mu`에서의 `layer.raster_shape`, check 시 |
 
+### `rcwa.ProfiledLayer`
+
+높이에 따라 단면이 바뀌고 Wavebit이 슬라이스하는 층입니다. [프로파일 층](../guide/rcwa/profiled-layers.md)을
+보세요. 래스터 형태는 없습니다.
+
+| 필드 | 기본값 | 받는 값 | 거부하는 값 |
+| --- | --- | --- | --- |
+| `thickness` | 필수 | `rcwa.Layer`와 같음 | `rcwa.Layer`와 같음 |
+| `background` | `Material(epsilon=1.)` | `rcwa.Layer`와 같음. 또는 높이에 따라 바뀌는 `rcwa.Graded` 재료 | `rcwa.Layer`와 같음 |
+| `regions` | `()` | `rcwa.Region`의 튜플, 순서대로 칠함. 어느 것이든 `Trapezoid`, `Loft`, `Profile`과 `Graded` 재료를 가질 수 있음 | `Region`이 아닌 모든 것: `layer.regions`, 생성 시. 층에 맞지 않는 형상: `shape.profile`, prepare 시 |
+
 ### `rcwa.Region`
 
 | 필드 | 기본값 | 받는 값 | 거부하는 값 |
 | --- | --- | --- | --- |
-| `geometry` | 필수 | `rcwa.Rectangle`, `rcwa.Circle`, `rcwa.Ellipse` 또는 `rcwa.Polygon` | 레시피 `dict`를 포함한 그 밖의 모든 것: `shape.type`, 생성 시 |
-| `material` | 필수 | 스칼라 또는 텐서 재료 모델 | 맨 숫자: `material.type`, check 시 |
+| `geometry` | 필수 | `rcwa.Rectangle`, `rcwa.Circle`, `rcwa.Ellipse` 또는 `rcwa.Polygon`. `rcwa.ProfiledLayer` 안에서는 `rcwa.Trapezoid`, `rcwa.Loft`, `rcwa.Profile`도 | 레시피 `dict`를 포함한 그 밖의 모든 것: `shape.type`, 생성 시. `rcwa.Layer` 안의 `Trapezoid`, `Loft`, `Profile`: `layer.profile_geometry`, 생성 시 |
+| `material` | 필수 | 스칼라 또는 텐서 재료 모델. `rcwa.ProfiledLayer` 안에서는 `rcwa.Graded`도 | 맨 숫자: `material.type`, check 시. `rcwa.Layer` 안의 `Graded` 재료: `layer.profile_material`, 생성 시 |
 
 ### 기하 형상
 
@@ -124,6 +135,35 @@ prepare 시 `rcwa.invalid`로 거부됩니다.
 | `rcwa.Ellipse` | `radii` | 필수 | 주 반축 `(rx, ry)` | 성분이 두 개가 아님: `shape.dimension`. 복소수 또는 문자열 항목: `shape.value` |
 | | `center`, `angle` | `(0., 0.)`, `0.` | `Rectangle`과 같음 | `Rectangle`과 같음 |
 | `rcwa.Polygon` | `vertices` | 필수 | 경계를 따라 순서대로 놓인 `N >= 3`개의 쌍 `(x, y)`, 또는 `(N, 2)` 배열. 감는 방향은 어느 쪽이든 가능 | 셋 미만: `shape.vertices`. 단순하지 않은 외곽선(길이 0인 변, 서로 교차하거나 맞닿는 두 변): `shape.outline`, 둘 다 생성 시. `factorization='li'` 또는 `nvf_projector='circular'` 아래에서, 또는 텐서 재료와 함께: `rcwa.unsupported`, check 시 |
+
+아래 세 형상은 층의 아래 면에서 위로 잰 높이 `z`에 따라 바뀌며, `rcwa.ProfiledLayer`만 받습니다.
+
+| 선언 | 필드 | 기본값 | 받는 값 | 거부하는 값 |
+| --- | --- | --- | --- | --- |
+| `rcwa.Trapezoid` | `cd` | 필수 | 직선 측벽에서, `cd_at`이 가리키는 높이의 라인 폭 | 양수가 아님: `shape.profile`. 복소수 또는 문자열: `shape.value`, 둘 다 생성 시 |
+| | `swa` | `pi/2` | 바닥면과 측벽이 재료 안쪽에서 이루는 측벽각, 라디안: `pi/2`는 수직, 작으면 테이퍼, 크면 undercut. 또는 `(left, right)` 쌍 | `(0, pi)` 밖: `shape.profile`. 개수가 둘이 아닌 시퀀스: `shape.dimension`, 둘 다 생성 시 |
+| | `top_rounding`, `footing` | `0.`, `0.` | 위쪽 모서리의 볼록한 원호와 아래쪽의 오목한 fillet의 반지름 | 음수: `shape.profile`, 생성 시. 층에 비해 너무 크거나 측벽이 층 안에서 만남: `shape.profile`, prepare 시 |
+| | `center` | `0.` | 그 폭의 중점의 `x`, 셀 중심 기준 | 복소수 또는 문자열: `shape.value` |
+| | `cd_at` | `'bottom'` | `'bottom'`, `'middle'`, `'top'` | 그 밖의 값: `shape.profile` |
+| `rcwa.Loft` | `bottom`, `top` | 필수 | `Polygon`이 받는 외곽선 둘. 꼭짓점 수가 같고 순서대로 짝지어지며, 그 사이는 선형 | 꼭짓점 수가 다름: `shape.vertices`. `Polygon`이 거부하는 외곽선: `Polygon`과 같음, 모두 생성 시 |
+| `rcwa.Profile` | `section` | 필수 | 호출 가능한 `z -> vertices`. 모든 높이에서 꼭짓점 수가 같음 | 호출할 수 없음: `shape.profile`, 생성 시. 문제를 job으로 저장: `job.encoding` |
+
+`Trapezoid`는 셀을 `y` 방향으로 가로지르므로 `Stack(period=...)`가 필요합니다. `lattice`로 주면
+prepare 시 `shape.profile_cell`로 거부됩니다.
+
+### `rcwa.Graded`
+
+`rcwa.ProfiledLayer`의 배경이나 영역에 쓰는, 높이에 따라 바뀌는 재료입니다.
+[높이에 따라 바뀌는 재료](../guide/rcwa/profiled-layers.md#materials-that-change-with-height)를 보세요.
+
+| 필드 | 기본값 | 받는 값 | 거부하는 값 |
+| --- | --- | --- | --- |
+| `material` | 필수 | 높이를 받아 재료 모델을 돌려주는 호출 가능한 객체. 층 아래 면에서 잰 `z`, 또는 `relative=True`이면 `u = z / thickness` | 호출할 수 없음: `material.graded`, 생성 시. `rcwa.Layer` 안: `layer.profile_material`. 반공간: `stack.graded_half_space`, 둘 다 생성 시. 문제를 job으로 저장: `job.encoding` |
+| `relative` | `False` | `bool` | 그 밖의 값: `material.graded` |
+
+`rcwa.Graded.interface(below, above, fraction=None)`는 `u`에서의 재료가
+`wavebit.materials.Bruggeman(host=below, inclusion=above, fraction=fraction(u))`인 상대 점진 재료를 만듭니다.
+`fraction`의 기본값은 `u`입니다.
 
 `factorization='li'`는 축 정렬 직사각형만 만듭니다. 그 아래에서 다른 영역은 모두
 check 시 `rcwa.unsupported`로 거부됩니다.
@@ -213,11 +253,22 @@ check 시 `rcwa.unsupported`로 거부됩니다.
 | `nvf_projector` | `None`: `'linear'` | 래스터 및 형상 NVF: `'linear'` 또는 `'circular'`. 입사 편광과 무관합니다 | 그 밖의 모든 것: `numerics.choice`. `'nvf'` 없이 설정, 또는 다각형에서 `'circular'`: `rcwa.unsupported`, check 시 |
 | `shape_nvf_grid_size` | `None`: `max(1024, 4*Mu + 1, 4*Mv + 1)`. `resolved`는 래스터에서와 `'li'` 또는 `'laurent'` 아래에서는 `None`을, 그 밖에는 기본값이든 명시값이든 격자를 보고합니다. 층에 영역이 없는 적층도 포함됩니다. 이 적층은 `'nvf'`로 결정되고 격자를 보고하지만, 표본화할 계면이 없으므로 답은 격자에 의존하지 않습니다 | 형상 NVF 전용: 셀 축당 투영기 표본점 개수, 양의 `int`. `128`은 128×128 격자를 뜻합니다. 영역이 없는 층들의 적층에서도 받아들이며, 그곳에서는 답을 바꾸지 않습니다 | 양의 `int`가 아님: `numerics.grid`, 생성 시. 영역 층이 있는 적층에서 스칼라든 텐서 재료든 `max(4*Mu + 1, 4*Mv + 1)`보다 작은 값: 실행은 되지만, `check`와 `prepare` 보고에 `numerics.grid` 경고가, `prepare`와 `run`에서 `rcwa.diagnostics.ShapeGridWarning`이 나옵니다(측정된 오차는 그 클래스를 보세요. 격자는 정확도만 제어하며, `max(4*Mu + 1, 4*Mv + 1)`은 정확도 경계가 아닙니다). 영역이 없는 층들의 적층은 격자를 읽지 않으며 경고하지 않습니다. 래스터에서 또는 `'li'`나 `'laurent'` 아래에서 설정: `rcwa.unsupported`, check 시 |
 | `li_nesting` | `None`: `'fixed'` | Li 전용: Li 규칙을 중첩하는 순서. `'fixed'`(모든 슬롯에서 `v`가 `u` 안쪽) 또는 `'symmetric'`(각 슬롯의 역규칙 축이 안쪽 -- x와 y를 바꾸는 것에 대해 공변). 래스터와 축 정렬 직사각형에서 읽습니다 | 그 밖의 모든 것: `numerics.choice`. `'nvf'`나 `'laurent'` 아래에서 설정, 또는 텐서 재료에서 `'symmetric'`(텐서 Li는 `'fixed'`만 만듭니다): `rcwa.unsupported`, check 시 |
-| `shape_normal_method` | `None`: `'per_shape'` | 선형 투영기를 쓰는 `'nvf'` 아래의 영역 전용: 영역 층이 어떤 법선장을 만드는지. `'per_shape'`는 서로 겹치지 않는 직사각형, 원, 타원으로 된 층을 형상별로 닫힌 형태로 만들고, 칠하기가 해소하는 층(주기의 `1e-6`보다 많이 겹치는 영역, 또는 다각형이 있는 층)은 칠하기가 남긴 계면으로부터 만듭니다. `'interfaces'`는 모든 영역 층을 그 계면으로부터 만들므로, 타일과 같은 구조의 칠하기가 같은 답을 주고 영역이 겹치기 시작하는 곳에서 계단이 생기지 않습니다. 실험적: 이를 쓰는 실행은 `ExperimentalWarning`을 냅니다. 두 영역이 접촉하는 곳에서 계단이 생기며, 원이나 타원으로 된 층은 훨씬 더 많은 비용이 듭니다. [경계 모델링](../guide/rcwa/boundary-modeling.md#one-normal-field-for-every-layer-of-regions-experimental)을 보세요 | 그 밖의 모든 것: `numerics.choice`, 생성 시. 래스터에서, `'li'`나 `'laurent'` 아래에서, `nvf_projector='circular'`와 함께, 또는 텐서 재료와 함께 설정: `rcwa.unsupported`, check 시 |
-| `detuning` | `None`: 요청한 점 그대로 | 양의 상대 간격. 요청한 점이 수치적으로 특이한 곳(빛선 위의 차수)에서는 그만큼 떨어진 곳에서 계산을 다시 시도하며 -- 먼저 파장, 그다음 각도 -- `result.diagnostics['effective_wavelengths']`가 실제로 계산한 값을 기록합니다 | `0`, `True`, 또는 음수이거나 유한하지 않은 값: `numerics.detuning`, 생성 시. `jax.jit`나 `jax.vmap` 아래에서(즉시 실행 `jax.grad`는 PyTorch처럼 이를 실행합니다): `prepared.detuning_transform`. 결맞는 소스와 함께: `rcwa.coherent_detuning`, check 시 |
+| `shape_normal_method` | `None`: `'per_shape'` | 선형 투영기를 쓰는 `'nvf'` 아래의 영역 전용: 영역 층이 어떤 법선장을 만드는지. `'per_shape'`는 서로 겹치지 않는 직사각형, 원, 타원으로 된 층을 형상별로 닫힌 형태로 만들고, 칠하기가 해소하는 층(주기의 `1e-6`보다 많이 겹치는 영역, 또는 다각형이 있는 층)은 칠하기가 남긴 계면과 그 계면의 모든 주기 이미지로부터 만듭니다. `'interfaces'`는 모든 영역 층을 그렇게 만들므로, 타일과 같은 구조의 칠하기가 같은 답을 주고, 영역이 겹치기 시작하는 곳에서 계단이 생기지 않으며, 구조를 쓴 셀은 표본 격자를 통해서만 답에 들어갑니다. 칠한 층은 두 값에서 같은 답을 냅니다. 실험적: 이를 쓰는 실행은 `ExperimentalWarning`을 냅니다. 같은 차수에서 기본값보다 더 정확하다고 확인되지 않았으며, 원이나 타원으로 된 층은 훨씬 더 많은 비용이 듭니다. [경계 모델링](../guide/rcwa/boundary-modeling.md#one-normal-field-for-every-layer-of-regions-experimental)을 보세요 | 그 밖의 모든 것: `numerics.choice`, 생성 시. 래스터에서, `'li'`나 `'laurent'` 아래에서, `nvf_projector='circular'`와 함께, 또는 텐서 재료와 함께 설정: `rcwa.unsupported`, check 시 |
+| `detuning` | `None`: 요청한 점 그대로 | 양의 상대 간격. 요청한 점이 수치적으로 특이한 곳(라이트 라인 위의 차수)에서는 그만큼 떨어진 곳에서 계산을 다시 시도하며 -- 먼저 파장, 그다음 각도 -- `result.diagnostics['effective_wavelengths']`가 실제로 계산한 값을 기록합니다 | `0`, `True`, 또는 음수이거나 유한하지 않은 값: `numerics.detuning`, 생성 시. `jax.jit`나 `jax.vmap` 아래에서(즉시 실행 `jax.grad`는 PyTorch처럼 이를 실행합니다): `prepared.detuning_transform`. 결맞는 소스와 함께: `rcwa.coherent_detuning`, check 시 |
 | `half_space_merge_tolerance` | `0.0`: 비트 단위로 동일한 재료만 | 층의 재료가 옆 반공간에 병합되려면 얼마나 가까워야 하는지를 나타내는 `[0, 1)` 범위의 상대 허용 오차. `0`은 모든 유전율과 투자율 값이 반공간과 비트 단위로 같은 층만, 그리고 층으로 계산하면 O(1)만큼 틀릴 수 있는 복소수 면내 파동 벡터에서, 또는 층을 계산할 수 없는 2D 경로에서 그 반공간을 정확히 스치는 경우에만 병합합니다. 다른 실수 각도는 비트를 유지합니다. 양수 값은 그 안에 드는 재료를 모든 각도에서 반공간의 재료 **로 간주**하며, 답은 그렇게 맞춘 장면의 답입니다. `result.diagnostics['half_space_merge']`가 해당 층을 알려 줍니다. [connecting algorithms §10](../theory/rcwa/connecting-algorithms.md#10-etms-labels-at-a-complex-in-plane-wavevector)을 보세요 | 음수, 1 미만이 아님, 또는 유한하지 않음: `numerics.half_space_merge_tolerance`, 생성 시. 결맞는 소스와 함께 양수: `rcwa.coherent_half_space_merge`, check 시. `IncidentOrders`와 함께, `jax.jit`나 `jax.vmap`이 추적하는 재료와 함께, 또는 재료 미분과 함께 양수: run 시 거부. 병합은 구체적인 재료로부터 결정되기 때문입니다(추적된 각도만 있는 것은 괜찮으며, jit된 함수 안에서 상수로 쓴 재료도 괜찮습니다) |
 | `exceptional_points` | `'rebuild'` | `'rebuild'`: 예외점과 그 근처의 층을 정칙 기저로 다시 만들며, 그럴 수 없는 곳에서는 경고하거나(즉시 실행) NaN으로 답합니다(추적). `'off'`: 모든 경로(2차 및 1차 2D, 1D conical, 결맞는 소스)에서 즉시 실행이든 추적이든 검출, 재구성, 선별을 건너뛰는 고급 선택입니다 -- 주로 `jax.jit` 아래에서 더 빠르지만, 예외점과 그 근처에서는 경고 없이 답이 틀릴 수 있습니다. 예외점에서 떨어진 곳에서는 답이 반올림 수준까지 일치합니다. {ref}`예외점 §7 <ep-handling-off>`를 보세요 | 그 밖의 모든 것: `numerics.choice`, 생성 시 |
-| `wall_resolution` | `None`: 셀 자체의 좌표 | 축 정렬 직사각형, 또는 원 하나나 축 정렬 타원 하나의 벽에서 계산 좌표의 기울기로, `(0, 1]` 범위의 숫자입니다. `0.02`(권장)는 모든 벽에서 좌표선을 50배 더 촘촘하게 놓습니다. 원이나 타원은 그에 맞춘 좌표에서 계산됩니다. 실험적: 이를 쓰는 계산은 `ExperimentalWarning`을 냅니다. 이를 쓰면 소멸 차수의 진폭은 0으로 보고되며, 경계 필드와 산란 행렬은 사용할 수 없습니다. [늘린 좌표로 벽 분해하기](../guide/rcwa/wall-resolution.md)를 보세요 | `(0, 1]` 밖의 값: `numerics.wall_resolution`, 생성 시. 2차 정식화의 `'smm'`에서 `factorization='li'` 아래, 등방성 비자성 재료, 무손실 유전체 반공간, 평면파 하나인 조건에서 축 정렬 직사각형, 또는 원 하나나 축 정렬 타원 하나(모든 패턴 층에서 같고 셀 가장자리까지 여유가 있어야 함) 이외의 모든 것: `rcwa.unsupported`, check 시. `jax.jit`, `jax.vmap`, 그래디언트 |
+| `wall_resolution` | `None`: 셀 자체의 좌표 | 축 정렬 직사각형, 또는 원 하나나 축 정렬 타원 하나의 벽에서 계산 좌표의 기울기로, `(0, 1]` 범위의 숫자입니다. `0.02`(권장)는 모든 벽에서 좌표선을 50배 더 촘촘하게 놓습니다. 원이나 타원은 그에 맞춘 좌표에서 계산됩니다. 이를 쓰면 소멸 차수의 진폭은 0으로 보고되며, 경계 필드와 산란 행렬은 사용할 수 없습니다. [늘린 좌표로 벽 분해하기](../guide/rcwa/wall-resolution.md)를 보세요 | `(0, 1]` 밖의 값: `numerics.wall_resolution`, 생성 시. 2차 정식화의 `'smm'`에서 `factorization='li'` 아래, 등방성 비자성 재료, 무손실 유전체 반공간, 평면파 하나인 조건에서 축 정렬 직사각형, 또는 원 하나나 축 정렬 타원 하나(모든 패턴 층에서 같고 셀 가장자리까지 여유가 있어야 함) 이외의 모든 것: `rcwa.unsupported`, check 시. `jax.jit`, `jax.vmap`, 그래디언트 |
+| `slicing` | `None`, `rcwa.Slicing()`으로 읽음 | `rcwa.Slicing`: 모든 `rcwa.ProfiledLayer`를 `z` 방향으로 어떻게 슬라이스하고 계단 오차를 언제 추정하는지. `ProfiledLayer`가 든 적층만 읽음. [프로파일 층](../guide/rcwa/profiled-layers.md#how-the-layer-is-sliced)을 보세요 | 그 밖의 모든 것: `numerics.slicing`, 생성 시 |
+
+### `rcwa.Slicing`
+
+| 필드 | 기본값 | 받는 값 | 거부하는 값 |
+| --- | --- | --- | --- |
+| `count` | `'auto'` | 프로파일 층 하나의 슬라이스 수, 양의 `int`, 또는 `'auto'`: 추정 계단 오차가 `tolerance` 이하가 될 때까지 `min_count`부터 두 배씩 늘림 | 그 밖의 값: `numerics.slicing`, 생성 시. 회절 출력이 없는 문제에서 `'auto'`: `numerics.slicing`, prepare 시 |
+| `rule` | `'arclength'` | `'arclength'`(측벽 호 길이를 같은 간격으로) 또는 `'uniform'`(두께를 같게) | 그 밖의 값: `numerics.slicing` |
+| `tolerance` | `1e-4` | 양수: 더 잘게 잘라 생길 효율 변화로 허용하는 추정 최댓값 | 양수가 아니거나 유한하지 않음: `numerics.slicing` |
+| `min_count`, `max_count` | `4`, `64` | 양의 `int`, `max_count >= min_count`. `tolerance`에 못 미친 채 `max_count`에 닿으면 `rcwa.diagnostics.SlicingWarning`을 냄 | 그 밖의 값: `numerics.slicing` |
+| `estimate` | `'prepare'` | `'prepare'`, `'run'`(매 실행마다도, 슬라이스 절반으로) 또는 `None` | 그 밖의 값: `numerics.slicing` |
 
 ### NVF names changed on 2026-09-21
 
@@ -255,7 +306,7 @@ check 시 `rcwa.unsupported`로 거부됩니다.
 
 | 필드 | 기본값 | 받는 값 | 거부하는 값 |
 | --- | --- | --- | --- |
-| `backend` | `'numpy'` | 정확히 `'numpy'`, `'jax'` 또는 `'torch'`, 또는 `wavebit.Backend` 멤버 | 그 밖의 모든 것(`'JAX'`, `1`): `execution.backend`. 설치되지 않은 extra: `execution.backend_unavailable`. `rcwa`에서 `'numpy'`나 `'jax'` 아래에, 문제의 어딘가에 PyTorch가 미분하는 PyTorch 텐서(`requires_grad`, 또는 순방향 모드나 `torch.func` 접선)가 있는 경우: 필드 경로와 함께 `execution.backend_autodiff`, check 시(grad가 필요 없는 텐서는 숫자로 읽힙니다) |
+| `backend` | `'numpy'` | 정확히 `'numpy'`, `'jax'` 또는 `'torch'`, 또는 `wavebit.Backend` 멤버 | 그 밖의 모든 것(`'JAX'`, `1`): `execution.backend`. 설치되지 않은 extra: `execution.backend_unavailable`. 로드한 `jax` 또는 `jaxlib`가0.11.1 미만: `execution.jax_version`(둘 다 갱신하고 Python 재시작). `rcwa`에서 `'numpy'`나 `'jax'` 아래에, 문제의 어딘가에 PyTorch가 미분하는 PyTorch 텐서(`requires_grad`, 또는 순방향 모드나 `torch.func` 접선)가 있는 경우: 필드 경로와 함께 `execution.backend_autodiff`, check 시(grad가 필요 없는 텐서는 숫자로 읽힙니다) |
 | `device` | `'cpu'` | 문자열: `'cpu'`. PyTorch에서는 `'cpu:0'`(유일한 CPU 장치. N > 0인 `'cpu:N'`은 존재하지 않는 장치입니다), `'cuda'` 또는 `'cuda:N'`도 가능. JAX에서는 `'gpu'` 또는 `'tpu'`도 가능하며, 선택적으로 `:N`을 붙입니다 | 문자열이 아님(`0`): `execution.device`. CPU가 아닌 NumPy, PyTorch의 `'mps'` 또는 JAX의 `'cuda'`: `execution.device`. 존재하지 않는 장치: `execution.device_unavailable` |
 | `precision` | `'double'` | `'double'`(complex128) 또는 `'single'`(complex64) | 그 밖의 모든 것: `execution.precision`. `jax.config.update("jax_enable_x64", True)` 이전의 JAX `'double'`: `execution.jax_x64` |
 
@@ -350,23 +401,23 @@ result = rcwa.run(problem, numerics=rcwa.Numerics(orders=(2, 2), factorization='
 | `decay_check` | `decay_check.threshold`, `decay_check.window_seconds` | `fdtd.native`, `fdtd.periodic` |
 | `dispersion` | `dispersion.poles` | `fdtd.periodic` |
 | `excitation` | `excitation.sources` | `rcwa`, `fdtd.periodic` |
-| `execution` | `execution.backend`, `execution.backend_unavailable`, `execution.device`, `execution.device_unavailable`, `execution.precision`, `execution.jax_x64`, `execution.backend_autodiff`(`rcwa`). `execution.cuda_scope`(검증된 FDTD CUDA 경로 밖) | 모든 솔버. `fdtd` |
+| `execution` | `execution.backend`, `execution.backend_unavailable`, `execution.device`, `execution.device_unavailable`, `execution.precision`, `execution.jax_version`, `execution.jax_x64`, `execution.backend_autodiff`(`rcwa`). `execution.cuda_scope`(검증된 FDTD CUDA 경로 밖) | 모든 솔버. `fdtd` |
 | `experimental` | `experimental.orders` | `rcwa.experimental` |
 | `fdtd` | `fdtd.invalid`(생성자가 거부하는 `Domain`, `Plane` 또는 `TimeSeriesMonitor` 이름이나 성분도 해당), `fdtd.unsupported`, `fdtd.padding_continuation`, `fdtd.torch_transform`(`torch.func.vmap`, `jacfwd` 또는 `hessian` 아래의 Torch 실행, 또는 `jacrev` 아래의 체크포인트 실행) | `fdtd` |
 | `field` | `field.coordinates`, `field.side`, `field.part`(`result.boundary_fields`), `field.reconstruction` | `rcwa` |
 | `geometry` | `geometry.cell_snapped`(경고) | `fdtd` |
 | `initial` | `initial.type` | `fdtd` |
 | `job`, `record` | `job.encoding`(생성자가 거부하는 저장된 선언이나 재료 표도 해당), `job.schema`, `record.format` | `wavebit.Job`, 실행 기록 |
-| `layer` | `layer.ambiguous`, `layer.mu_without_raster`, `layer.raster_shape`, `layer.regions`, `layer.thickness` | `rcwa` |
-| `material` | `material.type`. `material.scalar`, `material.shape`, `material.poles`, `material.wavelength_range`, `material.unknown_field`(`material.scalar`, `material.shape`, `material.poles`는 생성 시. [재료 가이드](../guide/common/materials.md)를 보세요). `material.engine_model`, `material.causal_model`, `material.pole_type`, `material.fdtd`(재료를 시간 영역으로 변환할 때) | `rcwa`, `fdtd.periodic`. `wavebit.materials`. `fdtd` |
+| `layer` | `layer.ambiguous`, `layer.mu_without_raster`, `layer.raster_shape`, `layer.regions`, `layer.thickness`, `layer.profile_raster`, `layer.profile_geometry`, `layer.profile_material` | `rcwa` |
+| `material` | `material.type`. `material.scalar`, `material.shape`, `material.poles`, `material.wavelength_range`, `material.unknown_field`, `material.fraction`, `material.mixture`, `material.graded`(`material.scalar`, `material.shape`, `material.poles`는 생성 시. [재료 가이드](../guide/common/materials.md)를 보세요). `material.engine_model`, `material.causal_model`, `material.pole_type`, `material.fdtd`(재료를 시간 영역으로 변환할 때) | `rcwa`, `fdtd.periodic`. `wavebit.materials`. `fdtd` |
 | `medium` | `medium.poles` | `fdtd.native` |
 | `migration` | `migration.shape`, `migration.shape_fields`, `migration.layer_fields`, `migration.layer_mu`, `migration.solver` | `wavebit.migration` |
 | `monitor` | `monitor.type`, `monitor.geometry`, `monitor.plane`, `monitor.plane_span`, `monitor.extent`, `monitor.outside_domain`, `monitor.source`, `monitor.orders`(`monitor.geometry`는 점이 아닌 `TimeSeriesMonitor(at=...)`에도 해당) | `fdtd` |
 | `native` | `native.invalid`, `native.unsupported` | `fdtd.native` |
-| `numerics` | `numerics.type`, `numerics.choice`, `numerics.orders`, `numerics.grid`, `numerics.detuning`, `numerics.half_space_merge_tolerance`, `numerics.unavailable`(선택적 의존성이 설치되지 않은 옵션) | `rcwa`(`numerics.type`, `numerics.choice`, `numerics.orders`는 FDTD에서도) |
+| `numerics` | `numerics.type`, `numerics.choice`, `numerics.orders`, `numerics.grid`, `numerics.detuning`, `numerics.half_space_merge_tolerance`, `numerics.slicing`, `numerics.unavailable`(선택적 의존성이 설치되지 않은 옵션) | `rcwa`(`numerics.type`, `numerics.choice`, `numerics.orders`는 FDTD에서도) |
 | `numerics` (FDTD) | `numerics.absorber`(매핑이 아닌 `PML(reference_media=...)`도 해당. 거부되는 `ConductiveAbsorber(cells=...)`는 `numerics.absorber.cells`에서. 그리고 `numerics.absorber`에서, 지지 영역이 결합이 허용하는 범위 밖의 `ConductiveAbsorber` 안까지 닿는 스무딩된 구조는 `check`, `prepare`, `run`, `Prepared.validate`에서 똑같이 거부), `numerics.absorber_reflection`(경고), `numerics.checkpoint_steps`, `numerics.checkpoint_scope`, `numerics.discretization`, `numerics.duration`, `numerics.geometry_ranges`, `numerics.junction`, `numerics.memory_bound`, `numerics.stopping`. `numerics.time_step_seconds`. `numerics.spacing`, `numerics.duration_seconds`, `numerics.transverse_spacing`, `numerics.reference_scope` | `fdtd`. `fdtd.native`. `fdtd.periodic` |
 | `observation` | `observation.empty`, `observation.order_labels`, `observation.shape`, `observation.wavelength_axis`. `observation.amplitude_units`, `observation.reference_key` | `wavebit.DiffractionOrders`, `wavebit.RawDiffractionSpectrum`. 같은 것과 그 단일 차수 기록 `wavebit.observations.DiffractionOrder` 및 `RawDiffractionOrder` |
-| `operators` | `operators.type`, `operators.shape`, `operators.slots`, `operators.spectral_shape`, `operators.source_groups`, `operators.detuning`, `operators.execution`, `operators.physical_contract`, `operators.physical_transform` | `rcwa.operators` |
+| `operators` | `operators.type`, `operators.shape`, `operators.slots`, `operators.spectral_shape`, `operators.source_groups`, `operators.profiled_layer`, `operators.detuning`, `operators.execution`, `operators.physical_contract`, `operators.physical_transform` | `rcwa.operators` |
 | `outputs` | `outputs.boolean`, `outputs.unavailable`, `outputs.power_region`(`'cell'`, `'infinite'` 또는 양의 폭을 가진 직사각형이 아닌 결맞는 소스 `power_region`. 여러 Bloch 섹터에 걸친 `None`. 유한 직사각형 `power_region`이 없는 `GaussianBeam`이나 고립된 `ElectricDipole`) | `rcwa` |
 | `periodic` | `periodic.invalid`, `periodic.unsupported` | `fdtd.periodic` |
 | `prepared` | `prepared.structure`. `prepared.static_input`, `prepared.dependencies`, `prepared.pml_wavelength`. `prepared.topology`, `prepared.host_topology`, `prepared.host_topology_scope`, `prepared.source_grouping`, `prepared.detuning_transform`, `prepared.shape_topology`, `prepared.rectilinear_topology`, 그리고 런타임 가드 `prepared.finite_inputs`(NaN이나 무한대인 실행 시점 값. 값을 읽을 수 있으면 그 경로가 필드를 가리킵니다), `prepared.positive_wavelength`, `prepared.nonnegative_thickness`, `prepared.nonzero_polarization`, `prepared.raster_partition` | 모든 솔버. `fdtd`. `rcwa` |
@@ -374,11 +425,11 @@ result = rcwa.run(problem, numerics=rcwa.Numerics(orders=(2, 2), factorization='
 | `pulse` | `pulse.frequency_sigma_hz` | `fdtd.periodic` |
 | `rcwa` | `rcwa.invalid`, `rcwa.unsupported`, `rcwa.singular`, `rcwa.nonfinite`, `rcwa.host_geometry`, `rcwa.mixed_layer_encoding`, `rcwa.raster_partition_transform`, `rcwa.scattering_algorithm`, `rcwa.coherent_detuning`, `rcwa.coherent_diffraction`, `rcwa.coherent_half_space_merge`, `rcwa.coherent_scattering`, `rcwa.coherent_transform` | `rcwa` |
 | `scene` | `scene.type`, `scene.structure_name`, `scene.structure_name_duplicate` | `fdtd` |
-| `shape` | `shape.type`, `shape.dimension`, `shape.value`, `shape.outline`, `shape.vertices` | `rcwa`, `fdtd`(`shape.type`. 생성자가 거부하는 `SnappedSlab` 구간이나 `SnappedBox` 크기에는 `shape.dimension`) |
+| `shape` | `shape.type`, `shape.dimension`, `shape.value`, `shape.outline`, `shape.vertices`, `shape.profile`, `shape.profile_cell` | `rcwa`, `fdtd`(`shape.type`. 생성자가 거부하는 `SnappedSlab` 구간이나 `SnappedBox` 크기에는 `shape.dimension`) |
 | `snapshots` | `snapshots.every`, `snapshots.components`, `snapshots.slices` | `fdtd.native`, `fdtd.periodic` |
 | `source` | `source.type`, `source.name`, `source.name_duplicate`, `source.pulse`, `source.plane`, `source.plane_span`, `source.box`, `source.outside_domain`, `source.waveform_range`. `source.amplitude`, `source.direction`, `source.polarization_value`. `source.side`, `source.repetition`, `source.dimension`, `source.direction_ambiguous`, `source.polarization`, `source.polarization_shape`, `source.weights`, `source.weights_duplicate`, `source.angular_spectrum_extent`, `source.host_layer`(한 재료로 되어 있지 않은 층 안의 `ElectricDipole`) | `fdtd`. `rcwa`와 `fdtd.periodic`. `rcwa` |
-| `stack` | `stack.layers`, `stack.period`, `stack.cell_ambiguous`, `stack.mixed_layer_encoding` | `rcwa`, `fdtd.periodic` |
-| `structure` | `structure.component`(스칼라 층에서는 `None`, 텐서 층에서는 `'xy'` 같은 xyz 쌍 하나), `structure.concrete`, `structure.layer`, `structure.nonfinite`, `structure.quantity`, `structure.samples`, `structure.wavelength` | `rcwa.sample_structure` |
+| `stack` | `stack.layers`, `stack.period`, `stack.cell_ambiguous`, `stack.mixed_layer_encoding`, `stack.graded_half_space` | `rcwa`, `fdtd.periodic` |
+| `structure` | `structure.component`(스칼라 층에서는 `None`, 텐서 층에서는 `'xy'` 같은 xyz 쌍 하나), `structure.concrete`, `structure.profiled_layer`, `structure.layer`, `structure.nonfinite`, `structure.quantity`, `structure.samples`, `structure.wavelength` | `rcwa.sample_structure` |
 | `units` | `units.type`, `units.length` | 모든 솔버 |
 | `wavelength` | `wavelength.value`, `wavelength.empty`, `wavelength.shape` | `rcwa`, `fdtd.periodic`, `wavebit.materials`(`TabulatedMaterial`의 `wavelengths`, 생성 시) |
 

@@ -21,6 +21,7 @@ import numpy as _np
 import wavebit.rcwa._engine.parametric as _parametric
 import wavebit.rcwa._engine.rectilinear as _rectilinear
 from wavebit.rcwa._engine.stretch import Stretch as _Stretch
+from wavebit.rcwa._engine.stretch import TracedStretch as _TracedStretch
 import wavebit.rcwa._engine.boundary as _boundary
 import wavebit.rcwa._engine.factorization as _fac
 import wavebit.rcwa._engine.anisotropy as _anisotropy
@@ -559,6 +560,27 @@ def _slot_is(slot, value, tolerance):
     eye = xp.eye(slot.shape[0], dtype=slot.dtype, device=getattr(slot, 'device', None))
     bound = tolerance * max(abs(value), 1.0)
     return _concrete(xp.all(xp.abs(slot - value * eye) <= bound)) is True
+
+
+def _numbers_of(value):
+    """``value`` as a NumPy array of floats when it was given as numbers, else ``None``.
+
+    Numbers means no JAX tracer and no PyTorch tensor that carries a derivative anywhere in it:
+    a Python float, a NumPy array, a concrete JAX array, a PyTorch tensor without grad. The
+    engine converts what it is given to its backend's arrays, and under ``jax.jit`` that
+    conversion is itself a tracer even for a constant; this keeps the numbers the caller wrote,
+    for the decisions that need them (:attr:`wall_resolution`'s coordinates).
+    """
+    from wavebit._common.backend import carries_autodiff
+    items = value if isinstance(value, (list, tuple)) else [value]
+    if any(carries_autodiff(v) for v in items):
+        return None
+    try:
+        out = _np.asarray([_np.asarray(v.detach().cpu() if hasattr(v, 'detach') else v,
+                                       dtype=float) for v in items], dtype=float).reshape(-1)
+    except Exception:
+        return None
+    return out if out.size and _np.all(_np.isfinite(out)) else None
 
 
 def _readable_complex(value):
@@ -1797,6 +1819,8 @@ class CoreSolveMixin:
         self._period = period
         self._lattice_basis = A
         self._cell_named = True          # an assignment names it, as a keyword does
+        self._period_numbers = (_numbers_of(_lattice.periods_of(A)) if self.lattice_is_axis_aligned
+                                else None)
 
     #: Whether a cell was ever *named* by the caller. ``True`` here so that anything built
     #: by a route other than the constructor is not accused of omitting one; the constructor
@@ -2570,6 +2594,7 @@ class CoreSolveMixin:
         self._period = lengths
         self._lattice_basis = basis
         self._cell_named = True
+        self._period_numbers = _numbers_of(period)
 
     def _set_period_slot(self, period):
         """Recast the stored lengths without choosing a new cell or changing its basis."""
@@ -3352,29 +3377,17 @@ class CoreSolveMixin:
 
 
 #: What a build under ``shape_normal_method='interfaces'`` warns with: compared with the default
-#: and with Li on axis-aligned rectangles only, and its contact limit is not the default's.
+#: and with Li on axis-aligned rectangles only, and far more expensive on a curved layer.
 _INTERFACES_EXPERIMENTAL = (
     "shape_normal_method='interfaces' is experimental. Every layer of regions builds its normal "
     "field from the interfaces of the resolved structure, so tiles and a painting of one "
     "structure answer alike and nothing steps where regions start to overlap; it is compared "
     "with the default and with Li on axis-aligned rectangles and with no independent "
-    "implementation, it steps where two regions come into contact, and a layer of circles or "
-    "ellipses costs far more than the default. Its values, what it accepts and its name may "
-    "change between releases; the guide \"Boundary modeling\" has the measurements. "
+    "implementation, and a layer of circles or ellipses costs far more than the default. Its "
+    "values, what it accepts and its name may change between releases; the guide "
+    "\"Boundary modeling\" has the measurements. "
     'Silence with warnings.simplefilter("ignore", wavebit.rcwa.diagnostics.ExperimentalWarning).')
 
-
-#: What a solve under ``wall_resolution`` warns with: finite-element fields only, no independent
-#: implementation of the stretched solve to compare with at the same truncation.
-_WALL_RESOLUTION_EXPERIMENTAL = (
-    'wall_resolution is experimental. The solve in stretched coordinates is checked against '
-    'finite-element fields on seven layers of axis-aligned rectangles and twelve of one circle or '
-    'ellipse (one wavelength each, normal incidence) and against no independent implementation; '
-    'at oblique incidence and with several '
-    'propagating orders it is checked for energy conservation and convergence only. Its values, '
-    'what it accepts and its name may change between releases. Compare two orders before relying '
-    'on a value; the guide "Resolving walls with stretched coordinates" has the measurements. '
-    'Silence with warnings.simplefilter("ignore", wavebit.rcwa.diagnostics.ExperimentalWarning).')
 
 # The rules a modeling path builds on every structure it accepts, its default first.
 # `ModelingPath.RASTER` is absent because it implements all of them and so takes the option
@@ -5578,14 +5591,19 @@ class CoreFactorizationMixin:
         normal field built shape by shape; a layer the painting resolves -- shapes overlapping
         by more than ``OVERLAP_TOL_REL`` of the period, or any polygon -- takes the boundary
         route, whose field is the line integral over the interfaces left once the painting is
-        resolved (``docs/validation/rcwa/normal-field-known-limits.md`` §1c). The two fields
+        resolved, in every periodic image
+        (``docs/validation/rcwa/normal-field-known-limits.md`` §1c and §1e). The two fields
         differ, so a layer's answer steps where its shapes cross the routing tolerance, and one
         structure described two ways -- tiles, or a painting -- reads two ways.
 
         ``'interfaces'`` sends every shape layer down the boundary route, overlapping or not,
-        so the field is the interfaces' whatever description produced them. Experimental: it
-        has no independent reference yet, it steps where two shapes come into contact (the
-        default does not), and a curved layer costs far more than the closed form. See
+        so the field is the interfaces' whatever description produced them. The route
+        integrates over every periodic image under either method (the lattice sum of §1e), so
+        a painted layer answers alike under the two and its field is the same in whichever
+        cell the structure is written.
+        Experimental: it has no independent reference yet, it is not shown to be more
+        accurate than the default at a given order, and a curved layer costs far more than the
+        closed form. See
         :class:`~wavebit.rcwa._engine.enums.ShapeNormalMethod`.
 
         Read by the scalar shape NVF build with the linear projector. Like
@@ -6088,6 +6106,11 @@ class CoreFactorizationMixin:
             if factorization == Factorization.LI:
                 geometry.rectilinear_plans = [_rectilinear.plan_layer(layer.get('shapes', []), basis)
                                               for layer in self.structure]
+                if self._wall_resolution is not None:
+                    # The edges' order across layers, for a stretch whose rectangles are traced
+                    # under jax.jit or jax.vmap (`_traced_stretch`).
+                    geometry.stretch_order = _rectilinear.stretch_order(
+                        self.structure, basis, geometry.rectilinear_plans)
                 return geometry
             # The layer refusals run here, not only on the solve. This *is* the eager pass --
             # it is where the shapes are concrete by construction -- and a record taken over a
@@ -6797,7 +6820,7 @@ class CoreFactorizationMixin:
         self._reject_unread_merge_tolerance()
         self._reject_layer_count_mismatch()
         if self._wall_resolution is not None:
-            self._refuse_what_the_stretch_does_not_solve(None)
+            self._refuse_what_the_stretch_does_not_solve(None, checking=True)
 
     def _reject_layer_count_mismatch(self):
         """The stack has to be one stack: as many thicknesses as the structure has layers.
@@ -7505,6 +7528,23 @@ class CoreFactorizationMixin:
         layers = [placed(layer) for layer in structure]
         return layers if any(a is not b for a, b in zip(layers, structure)) else structure
 
+    #: The cell's two periods as the caller wrote them, when they were numbers (``_numbers_of``).
+    _period_numbers = None
+
+    def _stretch_lattice(self):
+        """The axis-aligned cell :attr:`wall_resolution` builds its coordinates on, as numbers.
+
+        The cell the caller wrote as numbers, also where the engine's own copy is a trace (under
+        ``jax.jit`` every array the engine makes is one); otherwise :attr:`lattice`, which the
+        callers read with ``float`` and refuse when it is traced.
+        """
+        numbers = self._period_numbers
+        if numbers is None:
+            return self.lattice
+        if numbers.size == 1:
+            numbers = _np.repeat(numbers, 2)
+        return _lattice.as_lattice(period=(float(numbers[0]), float(numbers[1])))
+
     def _solve_stretched(self, geometry=None):
         """:meth:`_solve_built` in coordinates that crowd at the walls (:attr:`wall_resolution`).
 
@@ -7517,15 +7557,12 @@ class CoreFactorizationMixin:
         handed the stretched vacuum's slots beside the axes.
         """
         stretch = self._refuse_what_the_stretch_does_not_solve(geometry)
-        # After the refusals, so a scene that is not solved raises without a warning.
-        from wavebit.rcwa._engine.fields import warn_experimental_feature
-        warn_experimental_feature(_WALL_RESOLUTION_EXPERIMENTAL)
         xp, C = self.xp, self.complex_dtype
         (_, half_width_u), (_, half_width_v) = self.order_window
-        if not isinstance(stretch, _Stretch):
+        if not isinstance(stretch, (_Stretch, _TracedStretch)):
             return self._solve_matched(stretch)
         plans = None if geometry is None else geometry.rectilinear_plans
-        lattice = self.lattice
+        lattice = self._stretch_lattice()
         eps = _rectilinear.layer_stack(
             xp, self.structure, half_width_u, half_width_v, lattice, C, plans=plans,
             nesting=self.li_nesting, stretch=stretch)
@@ -7533,6 +7570,12 @@ class CoreFactorizationMixin:
             xp, [], 1.0, half_width_u, half_width_v, lattice, C, stretch,
             nesting=self.li_nesting)
         vacuum = _rectilinear.stretched_mu(xp, half_width_u, half_width_v, C, stretch)
+        eps = self._poison_undecided_walls(eps)
+        if hasattr(stretch, 'valid'):
+            # A traced stretch whose live edges left the order it was built on (`TracedStretch`).
+            nan = xp.asarray(complex('nan'), dtype=C)
+            eps = _fac.ConvMatrices(*(None if m is None else xp.where(stretch.valid, m, nan)
+                                      for m in eps))
         n_layers = int(eps.epx.shape[0])
         mu = _fac.ConvMatrices(*(xp.stack([m] * n_layers) for m in vacuum), None, None)
         self._stretch_scope = {'axes': (stretch.x, stretch.y), 'unit': unit, 'mu': vacuum}
@@ -7541,6 +7584,39 @@ class CoreFactorizationMixin:
             return self._solve_conv(*eps, mu=mu)
         finally:
             self.__dict__.pop('_stretch_scope', None)
+
+    #: Edges that are walls only because a traced material could not be compared
+    #: (:func:`~wavebit.rcwa._engine.rectilinear.wall_positions`), from the last stretch built.
+    _undecided_walls = ()
+
+    def _poison_undecided_walls(self, eps):
+        """``eps`` as given, or NaN where the stretch rests on a comparison a trace could not make.
+
+        Under ``jax.jit`` or ``jax.vmap`` a traced material is a material of its own, so an edge
+        between it and its neighbour is a wall. Where every pair of owners that made an edge a
+        wall turns out to hold one value, a concrete solve at the same values would have made no
+        wall there and solved in other coordinates; the traced one answers NaN instead, which
+        ``result.validity.checks['numerical_finite']`` reports.
+        """
+        if not self._undecided_walls:
+            return eps
+        xp, C = self.xp, self.complex_dtype
+        from wavebit.materials.response import as_material
+
+        def value(layer, owner):
+            shapes = layer.get('shapes', [])
+            material = layer.get('background', 1.) if owner == -1 else shapes[owner].get('material', 1.)
+            return as_array(xp, as_material(material).epsilon, dtype=C)
+
+        merged = xp.asarray(False)
+        for index, pairs in self._undecided_walls:
+            layer = self.structure[index]
+            same = xp.asarray(True)
+            for first, second in pairs:
+                same = same & (value(layer, first) == value(layer, second))
+            merged = merged | same
+        nan = xp.asarray(complex('nan'), dtype=C)
+        return _fac.ConvMatrices(*(None if m is None else xp.where(merged, nan, m) for m in eps))
 
     #: The last stretched solve's :class:`~wavebit.rcwa._engine.stretch.Stretch` or
     #: :class:`~wavebit.rcwa._engine.stretch.Matched`, or ``None``.
@@ -7581,7 +7657,9 @@ class CoreFactorizationMixin:
                 inside = background
                 layers.append((background * unit[0], background * unit[1], unit[2] / background,
                                background * unit[3], background * unit[4]))
-            scalars.append((complex(_fac._to_numpy(inside)), complex(_fac._to_numpy(background))))
+            # Backend values, not Python numbers: a derivative or a trace runs through them
+            # into the field reading.
+            scalars.append((inside, background))
         eps = _fac.ConvMatrices(*(xp.stack([layer[i] for layer in layers]) for i in range(5)))
         mu = _fac.ConvMatrices(*(xp.stack([m] * len(layers)) for m in unit))
         # What the field reading needs beside the records: each layer's in-plane slots and
@@ -7596,13 +7674,14 @@ class CoreFactorizationMixin:
         finally:
             self.__dict__.pop('_stretch_scope', None)
 
-    def _refuse_what_the_stretch_does_not_solve(self, geometry):
+    def _refuse_what_the_stretch_does_not_solve(self, geometry, checking=False):
         """Refuse, by name, every scene :attr:`wall_resolution` is not implemented for.
 
         Returns the stack's coordinates, which are the last thing that can refuse: a
         :class:`~wavebit.rcwa._engine.stretch.Stretch` built from the rectangles' edges, or the
         :class:`~wavebit.rcwa._engine.stretch.Matched` coordinates of the one circle or
-        axis-aligned ellipse the patterned layers hold, both read as numbers.
+        axis-aligned ellipse the patterned layers hold, both read as numbers. ``checking``: the
+        build's own checks (no record yet), where moving rectangles are not built.
         """
         from wavebit.rcwa._engine.stretch import Stretch
         def refuse(what, instead):
@@ -7610,6 +7689,24 @@ class CoreFactorizationMixin:
                 f'wall_resolution={self._wall_resolution!r} solves in coordinates that crowd '
                 f'at material walls, and {what}. {instead}')
 
+        from wavebit._common.backend import carries_autodiff
+        moving = [name for name, value in (('the cell', None if self._period_numbers is not None
+                                            else self._period),)
+                  if value is not None and carries_autodiff(value)]
+        if self._modeling_path == ModelingPath.PARAMETRIC:
+            # A rectangle's size and centre may move (a traced stretch, `_traced_stretch`); a
+            # circle's or an ellipse's matched coordinates, and an angle, are read as numbers.
+            moving += [f'a shape of layer {index}' for index, layer in enumerate(self.structure)
+                       if any(carries_autodiff(v) for shape in layer.get('shapes', [])
+                              for key, v in shape.items()
+                              if key not in ('type', 'material') and not (
+                                  shape.get('type', 'rectangle') == 'rectangle'
+                                  and key in self._MOVING_EDGES))]
+        if moving:
+            refuse(f'{moving[0]} is traced or carries a derivative, and its walls are read as '
+                   'numbers', 'A derivative with respect to the geometry, and jax.jit or '
+                   'jax.vmap over it, is implemented for the size and centre of a rectangle; '
+                   'write the rest of the geometry as numbers.')
         if self._modeling_path != ModelingPath.PARAMETRIC:
             refuse('this structure is a raster',
                    'Describe the layers as rectangles, a circle or an ellipse, or leave '
@@ -7618,6 +7715,17 @@ class CoreFactorizationMixin:
             refuse(f"factorization is {self.factorization.value!r}",
                    "It is implemented for factorization='li' (axis-aligned rectangles, or one "
                    'circle or axis-aligned ellipse).')
+        if self.complex_dtype == self.xp.complex64:
+            # Measured 2026-11-28 (docs/validation/rcwa/wall-resolution.md, single precision):
+            # the stretch raises the layer operator's norm by about 1/G**2 (to 2e6 on the block
+            # and 3e8 on the circle at order 12, G 0.02, against 5e3 and 3e4 unstretched), so
+            # single-precision rounding, eps * ||A||, swamps the propagating modes' |w| ~ 1. The
+            # tables are built in double; rounding them alone moves R by 3e-5 at most, so the
+            # loss is in the single-precision solve, not in its data.
+            refuse("precision='single' was asked for",
+                   'Its layer operators grow as the slope falls, and single-precision rounding '
+                   'then moves R and T by up to a few percent (refuses a half-space at order 12). '
+                   "Use precision='double', or leave wall_resolution unset at single precision.")
         if not self.lattice_is_axis_aligned:
             refuse('the cell is not a rectangle along x and y',
                    'It is implemented for a rectangular, axis-aligned cell.')
@@ -7633,8 +7741,14 @@ class CoreFactorizationMixin:
         if self._excitation is not None:
             refuse('the illumination is not one plane wave on the specular order',
                    'It is implemented for a single incident plane wave.')
-        for where, material in (('top', self._top), ('bottom', self._bot)):
+        written = getattr(self, '_half_space_numbers', None) or (None, None)
+        for where, material, number in (('top', self._top, written[0]),
+                                         ('bottom', self._bot, written[1])):
             value = _readable_complex(material.epsilon)
+            if value is None:
+                # A constant the caller wrote as a number, traced here only because it passed
+                # through a traced wavelength (`_adapt.half_space_numbers`).
+                value = number
             if value is None:
                 refuse(f'the {where} half-space\'s permittivity is traced',
                        'It reads which orders propagate from concrete half-spaces.')
@@ -7646,7 +7760,7 @@ class CoreFactorizationMixin:
                        'half-space only.')
         (_, half_width_u), (_, half_width_v) = self.order_window
         plans = None if geometry is None else geometry.rectilinear_plans
-        lattice = self.lattice
+        lattice = self._stretch_lattice()
         matched = self._matched_coordinates(refuse)
         if matched is not None:
             for axis, half_width, name in ((matched.x, half_width_u, 'x'),
@@ -7655,14 +7769,36 @@ class CoreFactorizationMixin:
                     refuse(f'the orders retain a single harmonic along {name}, which cannot '
                            'hold the matched coordinates', 'Retain orders along both axes.')
             return matched
+        traced = ('wall_resolution reads the rectangles\' edges and the cell as numbers, so a '
+                  'traced size, position or period (jax.jit, jax.vmap, jax.grad over geometry) '
+                  'is not solved in stretched coordinates yet')
+        if self._moving_edges():
+            if checking:
+                return None
+            stretch = self._traced_stretch(geometry, plans, lattice=lattice)
+            for axis, half_width, name in ((stretch.x, half_width_u, 'x'),
+                                           (stretch.y, half_width_v, 'y')):
+                if not axis.identity and half_width == 0:
+                    refuse(f'the {name} axis has walls while the orders retain a single harmonic '
+                           'along it, which cannot hold the stretched coordinate',
+                           'Retain orders along that axis.')
+            return stretch
         try:
-            walls = _rectilinear.wall_positions(self.structure, lattice, plans)
+            undecided = []
+            walls = _rectilinear.wall_positions(
+                self.structure, lattice, plans, undecided,
+                groups=getattr(self, '_traced_material_groups', None))
+            self._undecided_walls = undecided
             periods = [float(_fac._to_numpy(lattice[i][i])) for i in (0, 1)]
-        except (TypeError, ValueError) as exc:
-            raise NotImplementedError(
-                'wall_resolution reads the rectangles\' edges and the cell as numbers, so a '
-                'traced size, position or period (jax.jit, jax.vmap, jax.grad over geometry) '
-                'is not solved in stretched coordinates yet') from exc
+        except TypeError as exc:
+            raise NotImplementedError(traced) from exc
+        except ValueError as exc:
+            # A traced topology reaches here as the plan's ValueError raised from a TypeError;
+            # any other ValueError is the geometry's own refusal (a rectangle longer than the
+            # period, a size that is not positive) and keeps its message, as without the stretch.
+            if isinstance(exc.__cause__, TypeError):
+                raise NotImplementedError(traced) from exc
+            raise
         try:
             stretch = Stretch(walls[0], walls[1], periods[0], periods[1], self._wall_resolution)
         except ValueError as exc:
@@ -7673,6 +7809,68 @@ class CoreFactorizationMixin:
                        'along it, which cannot hold the stretched coordinate',
                        'Retain orders along that axis.')
         return stretch
+
+    #: A rectangle's entries a traced stretch takes as backend values (`_traced_stretch`).
+    _MOVING_EDGES = ('lx', 'ly', 'cx', 'cy')
+
+    def _moving_edges(self):
+        """Whether a rectangle's size or centre is traced or carries a derivative."""
+        from wavebit._common.backend import carries_autodiff
+        return any(carries_autodiff(shape.get(key)) for layer in self.structure
+                   for shape in layer.get('shapes', []) for key in self._MOVING_EDGES
+                   if shape.get(key) is not None)
+
+    def _traced_stretch(self, geometry, plans, lattice):
+        """The :class:`~wavebit.rcwa._engine.stretch.TracedStretch` of rectangles that move.
+
+        What is static -- which edges are walls, their count and order, the piece of every
+        other edge -- is read from the edges' order (:func:`_rectilinear.stretch_order`): at the
+        primal where the edges carry one (an eager ``jax.grad``, a PyTorch tensor), and from the
+        preparation's record under ``jax.jit`` or ``jax.vmap``. The stretch's ``valid`` is false
+        where the live edges leave that order; the solve then answers NaN
+        (:meth:`_solve_stretched`), which ``validity.checks['numerical_finite']`` reports. At a
+        primal the walls are also built as numbers first, so a geometry the stretch cannot hold
+        is refused with the message a concrete solve gives.
+        """
+        from wavebit.rcwa._engine.stretch import Stretch, TracedStretch
+        xp, C = self.xp, self.complex_dtype
+        real = xp.float32 if C == xp.complex64 else xp.float64
+        layers = self.structure
+        groups = getattr(self, '_traced_material_groups', None)
+        try:
+            if plans is None:
+                plans = [_rectilinear.plan_layer(layer.get('shapes', []), lattice)
+                         for layer in layers]
+            order = _rectilinear.stretch_order(layers, lattice, plans)
+            primal = True
+        except (TypeError, ValueError) as exc:
+            if isinstance(exc, ValueError) and not isinstance(exc.__cause__, TypeError):
+                raise
+            order = None if geometry is None else getattr(geometry, 'stretch_order', None)
+            primal = False
+        if order is None or plans is None:
+            raise NotImplementedError(
+                'wall_resolution places a traced rectangle\'s walls in the order its edges had '
+                'when the geometry was prepared; under jax.jit or jax.vmap, rcwa.prepare the '
+                'problem with numbers outside the transform and run the prepared problem inside it')
+        periods = [float(_fac._to_numpy(lattice[i][i])) for i in (0, 1)]
+        if primal:
+            try:
+                Stretch(*_rectilinear.wall_positions(layers, lattice, plans, [], groups=groups),
+                        periods[0], periods[1], self._wall_resolution)
+            except ValueError as exc:
+                raise NotImplementedError(
+                    f'wall_resolution={self._wall_resolution!r}: {exc}') from exc
+        undecided = []
+        walls = _rectilinear.traced_walls(layers, plans, order, undecided, groups=groups)
+        self._undecided_walls = undecided
+
+        def value(index, node, axis):
+            shapes = layers[index].get('shapes', [])
+            return as_array(xp, _rectilinear._coordinate(shapes, 'xy'[axis], node, periods[axis],
+                                                         plans[index]), dtype=real)
+
+        return TracedStretch(xp, real, order, walls, value, periods, self._wall_resolution)
 
     def _matched_stack(self):
         """Whether :attr:`wall_resolution` is set on shapes that include a circle or an ellipse."""
@@ -7699,7 +7897,7 @@ class CoreFactorizationMixin:
             return None
         instead = ('Matched coordinates are implemented for one circle or one ellipse with its '
                    'axes along the cell\'s, the same in every patterned layer.')
-        lattice = self.lattice
+        lattice = self._stretch_lattice()
         found = None
         for index, layer in enumerate(layers):
             shapes = layer.get('shapes', [])
