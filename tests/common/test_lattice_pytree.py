@@ -1810,3 +1810,58 @@ def test_a_traced_basis_reduces_from_its_primal_and_the_gradient_is_the_transfor
     assert np.array_equal(grad, np.array([[-10.0, 1.0], [-10.0, 1.0]]))
     with pytest.raises(TypeError):
         jax.jit(sum_of_reduced_a2)(M)
+
+
+@pytest.mark.parametrize('backend', ['numpy', 'jax', 'jax-traced'])
+def test_a_cell_iterates_over_two_rows_and_refuses_a_third_on_every_backend(backend):
+    """``for row in A`` reads x then y and stops, and ``A[2]`` raises, whatever holds the numbers.
+
+    Without ``__iter__`` Python iterated by calling ``A[0], A[1], A[2], ...`` until an
+    ``IndexError``. JAX clamps an out-of-range index, so on a JAX cell ``A[2]`` was the last row
+    again and a traced period on a polygon never finished its forward derivative (#132). The
+    iteration here is bounded by ``islice``, so a regression fails instead of hanging.
+    """
+    import itertools
+    A0 = np.array([[400.0, 50.0], [0.0, 360.0]])
+
+    def check(A):
+        rows = list(itertools.islice(iter(A), 5))
+        assert len(rows) == 2
+        for i in (2, -3, 7):
+            with pytest.raises(IndexError):
+                A[i]
+        with pytest.raises(IndexError):
+            A[0, 2]
+        with pytest.raises(IndexError):
+            A[2, 0]
+        # The public multi-indexing reads as it always did.
+        return (rows, A[0][1], A[0, 1], A[:, 1], A[-1], A[1, -2], A[np.int64(1)][0], A[..., 0])
+
+    if backend == 'numpy':
+        A = Lattice.from_columns(A0)
+        rows, *picks = check(A)
+        np.testing.assert_array_equal(np.asarray(rows), A0)
+        assert [float(picks[0]), float(picks[1])] == [50.0, 50.0]
+        np.testing.assert_array_equal(picks[2], A0[:, 1])
+        np.testing.assert_array_equal(picks[3], A0[-1])
+        assert float(picks[4]) == 0.0 and float(picks[5]) == 0.0
+        np.testing.assert_array_equal(picks[6], A0[..., 0])
+        return
+    jax = pytest.importorskip('jax')
+    import jax.numpy as jnp
+    _legacy_wavebit_enable_x64()
+    if backend == 'jax':
+        rows, *_ = check(Lattice(jnp.asarray(A0[:, 0]), jnp.asarray(A0[:, 1]), False))
+        np.testing.assert_array_equal(np.asarray(jnp.stack(rows)), A0)
+        return
+
+    def traced(py):
+        A = Lattice(jnp.stack([jnp.asarray(400.0), 0.0 * py]), jnp.stack([jnp.asarray(50.0), py]), False)
+        rows, *picks = check(A)
+        # Each row read through iteration still carries the cell's tangent.
+        return sum(jnp.sum(r * w) for r, w in zip(rows, (1.0, 3.0))) + picks[1] + picks[3][1]
+
+    value, tangent = jax.jvp(traced, (360.0,), (1.0,))
+    assert float(value) == pytest.approx(450.0 + 3.0 * 360.0 + 50.0 + 360.0)
+    assert float(tangent) == pytest.approx(3.0 + 1.0)
+    assert float(jax.grad(traced)(360.0)) == pytest.approx(4.0)

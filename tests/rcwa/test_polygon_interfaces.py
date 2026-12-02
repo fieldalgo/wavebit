@@ -429,3 +429,143 @@ def test_one_edge_can_have_both_equal_and_unequal_material_neighbors():
     distance, _ = b._seg_dist(xp, np.array([[350., 450.], [350., 250.]]), a, e, l2)
     got = np.min(np.where(live[None, :], distance, np.inf), axis=1)
     np.testing.assert_allclose(got, [10000., 0.], atol=2e-12, rtol=0)
+
+
+# --- #132: forward mode through a traced period on a polygon or on overlapping shapes ---
+#
+# ``plan_interfaces`` reads the reduced basis row by row. Before ``Lattice.__iter__`` that
+# loop called ``A[0], A[1], A[2], ...`` until an ``IndexError``, which JAX never raises: an
+# out-of-range index returns the last row, so ``jax.jvp`` and ``jax.jacfwd`` through a traced
+# period never returned. The termination and the accuracy checks are separate: one in a child
+# process under a time limit, one in this process with a bounded read budget on the cell.
+
+PERIOD_Y = 360.0
+
+
+def _traced_period_objective(scene, backend):
+    """Total R of a one-layer public problem whose cell is ``(400, period_y)``."""
+    from wavebit import Material, Units, rcwa
+    if scene == 'polygon':
+        regions = (rcwa.Region(geometry=rcwa.Polygon(vertices=(
+            (-150., -140.), (100., -140.), (100., -20.), (0., -20.), (0., 100.), (-150., 100.))),
+            material=Material(4.)),)
+    else:                                   # two rectangles overlapping, one turned
+        regions = (rcwa.Region(geometry=rcwa.Rectangle(size=(220., 160.), center=(-40., -30.)),
+                               material=Material(4.)),
+                   rcwa.Region(geometry=rcwa.Rectangle(size=(160., 200.), center=(40., 40.),
+                                                       angle=0.3), material=Material(2.25)))
+    layer = rcwa.Layer(thickness=100., background=Material(1.), regions=regions)
+    numerics = rcwa.Numerics(orders=(1, 1), factorization='laurent')
+
+    def objective(period_y):
+        problem = rcwa.Problem(
+            units=Units(length='nm'), stack=rcwa.Stack(period=(400., period_y), layers=(layer,)),
+            excitation=rcwa.Excitation(wavelength=620., sources=(rcwa.PlaneWave(),)))
+        return rcwa.run(problem, numerics=numerics, backend=backend).R.sum()
+    return objective
+
+
+@pytest.mark.parametrize('sheared', [False, True])
+def test_a_traced_cell_plans_its_interfaces_reading_two_rows(monkeypatch, sheared):
+    """Under ``jax.jvp`` the plan reads the reduced basis's two rows and no third one.
+
+    ``sheared`` writes the cell as ``a2 = (400, 360)``, so the reduction is not the identity
+    and the rows read are those of ``A @ T``. A budget on integer row reads turns a
+    regression into a failure rather than a hang.
+    """
+    jax = pytest.importorskip('jax')
+    import jax.numpy as jnp
+    from wavebit.lattice import Lattice
+    from wavebit._common.geometry.interfaces import plan_interfaces
+    reads, original = [], Lattice.__getitem__
+
+    def bounded(cell, key):
+        if isinstance(key, int) and isinstance(cell.columns, jax.core.Tracer):
+            reads.append(key)
+            if len(reads) > 64 or key >= 2:
+                raise RuntimeError(f'row {key + 1} read from a two-row traced cell')
+        return original(cell, key)
+    monkeypatch.setattr(Lattice, '__getitem__', bounded)
+    loop = [(-150., -140.), (100., -140.), (100., -20.), (0., -20.), (0., 100.), (-150., 100.)]
+    plans = []
+
+    def f(py):
+        cell = Lattice(jnp.stack([jnp.asarray(400.), 0. * py]),
+                       jnp.stack([jnp.asarray(400. if sheared else 0.), py]), False)
+        plans.append(plan_interfaces([(4., [loop])], cell, b.reduction_transform(
+            np.array([[400., 400. if sheared else 0.], [0., PERIOD_Y]]))))
+        return py
+    jax.jvp(f, (PERIOD_Y,), (1.,))
+    cell = ((400., 400. if sheared else 0.), (0., PERIOD_Y))
+    assert plans[0] == plan_interfaces([(4., [loop])], cell, b.reduction_transform(cell))
+
+
+@pytest.mark.timeout(600)
+def test_forward_mode_through_a_traced_period_finishes():
+    """``jax.jvp`` and ``jax.jacfwd`` on both scenes return inside a time limit (#132).
+
+    A fresh interpreter under ``subprocess.run(timeout=...)``: an unbounded iteration is
+    killed and reported, rather than holding the runner until the per-test limit.
+    """
+    import os
+    import subprocess
+    import sys
+    import textwrap
+    pytest.importorskip('jax')
+    from tools.repository_paths import repository_root
+    child = textwrap.dedent("""
+        import jax
+        jax.config.update('jax_enable_x64', True)
+        from tests.rcwa.test_polygon_interfaces import PERIOD_Y, _traced_period_objective
+        for scene in ('polygon', 'overlap'):
+            f = _traced_period_objective(scene, 'jax')
+            print(scene, float(jax.jvp(f, (PERIOD_Y,), (1.,))[1]), float(jax.jacfwd(f)(PERIOD_Y)),
+                  flush=True)
+        print('OK')
+    """)
+    root = repository_root()
+    env = {k: v for k, v in os.environ.items() if not k.startswith('JAX')}
+    env['JAX_PLATFORMS'] = 'cpu'
+    env['PYTHONPATH'] = os.pathsep.join((str(root / 'src'), str(root)))
+    try:
+        out = subprocess.run([sys.executable, '-c', child], capture_output=True, text=True,
+                             env=env, cwd=str(root), encoding='utf-8', timeout=300)
+    except subprocess.TimeoutExpired as exc:
+        pytest.fail(f'forward mode through a traced period did not return in 300 s; '
+                    f'finished so far: {exc.stdout!r}')
+    assert out.returncode == 0, out.stderr[-3000:]
+    assert out.stdout.strip().splitlines()[-1] == 'OK', out.stdout[-3000:]
+
+
+@pytest.mark.timeout(900)
+@pytest.mark.parametrize('scene', ['polygon', 'overlap'])
+def test_forward_mode_through_a_traced_period_matches_central_differences(monkeypatch, scene):
+    """JVP equals the Jacobian, and both match central differences at two steps (#132).
+
+    The difference error falls as ``h**2`` (about 2e-5 h**2 relative on both scenes), so the
+    bound tightens with the step; the steps keep every vertex on the same side of the cell
+    edge. NumPy and eager JAX agree on R before it is differentiated. A read budget on the
+    traced cell keeps a regression from hanging this process.
+    """
+    jax = pytest.importorskip('jax')
+    from wavebit.lattice import Lattice
+    jax.config.update('jax_enable_x64', True)
+    original = Lattice.__getitem__
+
+    def bounded(cell, key):
+        if isinstance(key, int) and key >= 2 and isinstance(cell.columns, jax.core.Tracer):
+            raise RuntimeError(f'row {key + 1} read from a two-row traced cell')
+        return original(cell, key)
+    monkeypatch.setattr(Lattice, '__getitem__', bounded)
+    f_jax = _traced_period_objective(scene, 'jax')
+    f_np = _traced_period_objective(scene, 'numpy')
+    import jax.numpy as jnp
+    r_np, r_jax = float(f_np(np.float64(PERIOD_Y))), float(f_jax(jnp.float64(PERIOD_Y)))
+    np.testing.assert_allclose(r_jax, r_np, rtol=1e-12, atol=0)
+    jvp = float(jax.jvp(f_jax, (PERIOD_Y,), (1.,))[1])
+    jac = float(jax.jacfwd(f_jax)(PERIOD_Y))
+    np.testing.assert_allclose(jac, jvp, rtol=1e-12, atol=0)
+    for h in (0.1, 0.01):
+        central = (float(f_np(np.float64(PERIOD_Y + h))) -
+                   float(f_np(np.float64(PERIOD_Y - h)))) / (2 * h)
+        assert abs(central - jvp) <= (1e-4 * h * h + 1e-9) * abs(jvp), (h, central, jvp)
