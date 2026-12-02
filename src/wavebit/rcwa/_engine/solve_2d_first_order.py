@@ -446,6 +446,67 @@ def _grazes(xp, lam):
     return bool(_concrete(xp.min(size) <= _GRAZING_REL * scale))
 
 
+#: The per-order solve's own handle on the backend's ``eig``. ``eig`` here is the whole
+#: operator's eigensolve, and a test that hands a layer chosen columns replaces that one; the
+#: batched ``4 x 4`` blocks, which under a trace are formed beside it, keep the real solver.
+_order_eig = eig
+
+
+def _layer_eig(xp, M, n_orders):
+    """``eig`` of a layer operator; order by order where it couples no two orders.
+
+    A uniform layer reflects each order only into itself, so its modes are exactly those of the
+    ``4 x 4`` operator of each order, with no component in any other order: its convolution
+    matrices are diagonal, and :func:`layer_matrix_first_order` multiplies them only with the
+    diagonal ``Kx`` and ``Ky``. ``eig`` of the whole ``4N x 4N`` operator does not return them so.
+    Its reduction mixes rows of different orders, and on issue #22's layer at
+    ``truncation_order = (2, 2)`` every eigenvector came back with components of up to 5e-13 in
+    orders it has none in. That rounding is not harmless here. Both stack algorithms carry a
+    layer's reflection state ``X_b R X_f``, whose entry between a forward mode of one order and a
+    backward mode of another grows like the round trip between them. :func:`_cap_round_trips`
+    bounds the round trips *within* an order, and a z-coupled tensor at a complex ``k_par``
+    shifts each order's ``Im lam`` by a different amount, so those *between* orders reached 74
+    nepers on #22's 200 um layer, and orders that must stay dark carried 1.4e3 times the
+    specular amplitude. Where the substrate takes one wave of the layer unreflected (#23) the
+    matching inverts a matrix with condition 1e16, which carries the same rounding into the other
+    orders: 1.8 (ETM) and 9.6 (SMM) times the specular amplitude.
+
+    Such a layer is decomposed here as ``N`` batched ``4 x 4`` problems, each mode placed in its
+    own order's rows with exact zeros in the rest: the eigendecomposition of the same matrix,
+    taken along its structure. Every later step (labels, matching, products) keeps those zeros,
+    so the dark orders come out exactly zero. The test is exact, every entry between two orders
+    zero; a patterned layer couples orders and is decomposed whole, as before, to the bit.
+    Under an abstract trace, where no entry can be read, both are formed and the per-order one
+    is selected where the traced operator holds the zeros, so a jitted solve answers as the
+    eager one does.
+    """
+    from wavebit._common.backend import _concrete
+    n = n_orders
+    if n < 2:
+        return eig(M)
+    dev = getattr(M, 'device', None)
+    other = ~xp.eye(n, dtype=xp.bool, device=dev)
+    A = xp.reshape(M, (4, n, 4, n))
+    decoupled = xp.all(xp.where(other[None, :, None, :], A, xp.zeros_like(A)) == 0)
+    known = _concrete(decoupled)
+    if known is False:
+        return eig(M)
+    i = xp.arange(n, device=dev)
+    r = xp.arange(4, device=dev)
+    rows = r[None, :, None] * n + i[:, None, None]             # (n, 4, 1)
+    cols = r[None, None, :] * n + i[:, None, None]             # (n, 1, 4)
+    flat = xp.reshape(rows * (4 * n) + cols, (-1,))
+    w, V = _order_eig(xp.reshape(xp.take(xp.reshape(M, (-1,)), flat), (n, 4, 4)))
+    lam = xp.reshape(w, (4 * n,))
+    place = xp.astype(xp.eye(n, device=dev), V.dtype)
+    psi = xp.reshape(xp.permute_dims(V, (1, 0, 2))[:, :, None, :] * place[None, :, :, None],
+                     (4 * n, 4 * n))
+    if known:
+        return lam, psi
+    whole_lam, whole_psi = eig(M)
+    return xp.where(decoupled, lam, whole_lam), xp.where(decoupled, psi, whole_psi)
+
+
 def _layer_split(xp, M, n_orders, k0_d=None, *, slots=1, ep_rebuild=True):
     """``(lam_f, psi_f, lam_b, psi_b, coupled)``: split modes into propagation towards +z and -z.
 
@@ -480,7 +541,7 @@ def _layer_split(xp, M, n_orders, k0_d=None, *, slots=1, ep_rebuild=True):
     eigenvector one at every point, ``coupled`` is ``False``, and nothing warns or answers NaN
     for an exceptional point. The grazing refusal stays.
     """
-    lam, psi = eig(_stop(M))
+    lam, psi = _layer_eig(xp, _stop(M), n_orders)
     flux = mode_flux_z(xp, psi, n_orders) / xp.sum(xp.abs(psi) ** 2, axis=0)
     # Finite-order PN operators need not be Hermitian even for lossless
     # materials. Their evanescent modes can carry a small truncation-induced
@@ -663,7 +724,9 @@ def _cap_round_trips(xp, M, lam, psi, forward, k0_d):
     Within each block the ranking runs over the modes the block holds by their largest component.
     Where ``eig`` mixed two blocks that share an eigenvalue (orders ``(m, n)`` and ``(m, -n)`` at
     ``ky = 0``), that count can come out unbalanced; the modes left without a partner are then
-    ranked and paired among themselves, as the one block they straddle.
+    ranked and paired among themselves, as the one block they straddle. A uniform layer no
+    longer mixes: :func:`_layer_eig` decomposes it order by order, so each of its blocks is one
+    order and holds its four modes exactly.
 
     What the rule cannot see is a pivot that the *environment* makes zero inside a block: a mode
     the medium below receives without any reflection (a uniaxial layer whose ordinary index equals

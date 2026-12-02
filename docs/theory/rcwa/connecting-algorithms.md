@@ -895,13 +895,50 @@ magnetic and double-negative half-spaces, the tolerance, and a mutant of every f
 - *On the first-order path, a wave the substrate takes unreflected.* A uniaxial layer whose ordinary
   index equals its substrate's passes that wave without reflection, and a swap involving it divides
   by the zero, which the per-layer cap cannot see. At `truncation_order = (0, 0)`,
-  `theta = 0.2+0.6j`, 10 um, uncapped SMM was 5.5e-7 off (the data's own sensitivity 1.9e-7) and
-  capped SMM is 7.3e-3 -- absolute, in the kernel's basis, whose largest amplitude is 2.1e3; at
-  `(2, 2)` every labelling, uncapped included, is O(1) off there. And a thick uniform layer with a
-  complex z-coupled tensor at several orders has round trips *between* orders that no balanced
-  labelling bounds: a lossy tilted uniaxial layer at `theta = 0.3+0.1j` and `(2, 2)` reached 9.4 at
-  100 um against a data sensitivity of 2e-13, where uncapped raised `FloatingPointError` or did
-  worse.
+  `theta = 0.2+0.6j`, 10 um, capped SMM is 1.4e-7 off a 50-digit Berreman solve of the same layer
+  and ETM 3.6e-10, against a data sensitivity (condition times unit round-off) of 9.0e-11; 1e-6
+  off the match both are within 4.5e-10 (`tests/fixtures/rcwa/uniform_tensor_orders/`). This is
+  within one order, and `(2, 2)` now shares it (below). Measured before against the solver's own
+  basis: uncapped SMM 5.5e-7 off (the data's sensitivity 1.9e-7), capped 7.3e-3 absolute, whose
+  largest amplitude is 2.1e3.
+
+  Until 2026-12-02 two more limits stood here, both of a uniform layer at several orders, and
+  they were one defect (issues #22 and #23). The layer's modes came from `eig` of the whole
+  `4N x 4N` operator, which left up to 5e-13 in orders an eigenvector has no component in, and the
+  stack amplified that rounding. A thick uniform layer with a complex z-coupled tensor has round
+  trips *between* orders that no balanced labelling bounds -- 74 nepers on a lossy tilted
+  uniaxial layer of 200 um at `theta = 0.3+0.1j` and `(2, 2)`, against at most 14.5 within an
+  order -- and it reached 9.4 at 100 um against an exact transfer and put 1.4e3 times the specular
+  amplitude into orders that must be dark at 200 um. The index-matched layer above inverts a
+  matrix of condition 1e16 there and lit dark orders 1.8 (ETM) and 9.6 (SMM) times the specular
+  amplitude. Neither touched the specular order much: its error against `(0, 0)` was 2e-12 on the
+  first. A layer whose operator couples no two orders is now decomposed order by order
+  (`solve_2d_first_order._layer_eig`): `N` batched `4 x 4` problems, each mode exactly zero in
+  every other order, which every later product keeps. Under `jax.jit`, where no entry can be
+  read, both decompositions are formed and selected on the traced operator's zeros. Patterned
+  layers couple orders and are decomposed whole, to the bit. Measured on Linux x86-64 OpenBLAS:
+  the specular order's absolute error against `(0, 0)`, then the largest dark order over the
+  largest `(0, 0)` amplitude (4.3 on #22, 2.1e3 on #23):
+
+  | case | before, ETM | before, SMM | after, ETM | after, SMM |
+  |---|---|---|---|---|
+  | #22, 200 um, `0.3+0.1j` | 2.0e-12, 1.4e3 | 2.0e-12, 1.4e3 | 5.1e-15, 0 | 2.3e-15, 0 |
+  | #22, 100 um | 1.3e-12, 3.2e-4 | 1.3e-12, 3.2e-4 | 6.9e-15, 0 | 3.1e-15, 0 |
+  | #22, 20 um | 1.8e-12, 1.0e-11 | 1.8e-12, 1.0e-11 | 8.9e-16, 0 | 3.1e-14, 0 |
+  | #22, 200 um, real `0.3` | 6.3e-12, 4.4e-14 | 6.3e-12, 4.4e-14 | 1.7e-16, 0 | 2.0e-16, 0 |
+  | #23, `eps_o = 2.25`, `0.2+0.6j` | 2.8e-6, 1.8 | 4.2, 9.6 | 2.7e-7, 0 | 3.9e-4, 0 |
+  | #23, `2.25 (1 + 1e-10)` | 9.2e-7, 3.0e-5 | 9.6e-5, 3.0e-5 | 3.6e-9, 0 | 2.2e-8, 0 |
+  | #23, `2.25 (1 + 1e-6)` | 5.7e-6, 8.0e-9 | 5.7e-6, 8.0e-9 | 3.3e-7, 0 | 2.8e-9, 0 |
+  | #23, real `0.2` | 6.4e-13, 7.8e-14 | 6.4e-13, 7.8e-14 | 1.6e-16, 0 | 1.6e-16, 0 |
+
+  What remains at #23's match is the single-order limit above: `(0, 0)` and `(2, 2)` are 1.4e-7
+  and 1.8e-7 (SMM), 3.6e-10 and 4.6e-10 (ETM) off the 50-digit solve.
+  `tests/rcwa/test_uniform_tensor_dark_orders.py` pins all of it, with a control that puts the
+  whole decomposition back. A layer that couples orders only to rounding is a patterned layer
+  here and keeps the earlier behaviour: a 2000 x 800 nm rectangle spanning the cell along `x`,
+  whose `x` harmonics `sinc(pi*m)` are 1e-16 rather than 0, in the 200 um layer at `0.3+0.1j`
+  left 1.6e-2 in `x` orders that must be dark beside 15 in the lit one (2.6e-10 beside 3.5e2
+  with the rectangle turned to span `y`).
 
 ## 11. Double-negative layers: the label follows the power
 

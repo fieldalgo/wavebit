@@ -11,11 +11,18 @@ and must break a case:
 * no cap at all (``k0_d=None``): every thick case fails;
 * pairs ranked over the whole layer instead of within each invariant block: a uniform layer's
   orders are swapped against each other, a pivot on a reflection that is exactly zero, and SMM
-  returned 4e2 in orders that must be dark at 5 um, up to 1e17 at 20 um;
+  returned 4e2 in orders that must be dark at 5 um, up to 1e17 at 20 um. Since a uniform layer
+  is decomposed order by order (issues #22 and #23, ``test_uniform_tensor_dark_orders.py``) that
+  zero is exact, and the swapped labels leave one order with three forward modes and another
+  with one: both algorithms raise ``LinAlgError`` at every thickness measured, 5 to 200 um;
 * ranked by the growth of each *label* instead of ``Im(lam)``: a z-coupled tensor shifts every
   ``lam`` of an order by a common amount that cancels in every round trip, so a label can grow
   while its round trip does not and the reverse; at 200 um the rule then left round trips of
-  e**75 standing at 0.5+0.3j, e**173 at the 0.2+0.6j the control uses;
+  e**75 standing at 0.5+0.3j, e**173 at 0.2+0.6j. The round trips it leaves are between
+  orders, which only a layer that couples orders reflects into: on the uniform layer, now exact
+  per order, the control is the cap to 4e-16, and it is run on a grating of the same tensor,
+  where SMM is 93 off at 200 um and 0.2+0.6j (ETM 1.9e-6) against 1e-14 between the capped
+  algorithms;
 * each slice of a layer cut in two deciding on its own thickness instead of the run's
   (:func:`~wavebit._common.conventions.run_k0_d`): the thick slice swaps, the thin one does not,
   and the plane between them -- which reflects nothing -- is a pivot on that zero. SMM has no
@@ -111,25 +118,41 @@ def test_uniform_tensor_layer_keeps_dark_orders_dark(alg, d):
 
 @pytest.mark.parametrize('variant', ['none', 'global'])
 def test_uniform_controls_break(control, variant):
+    # Uncapped, a uniform layer decomposed order by order is right at 50 um (2.7e-15, SMM) and
+    # breaks from 100 um: SMM raises LinAlgError there, ETM is 2.4e-2 off (0.5+0.3j). Ranked
+    # over the whole layer, the swaps leave the orders unbalanced: LinAlgError at 5 um.
     control(variant)
-    d = {'none': 5e4, 'global': 5e3}[variant]
+    d = {'none': 1e5, 'global': 5e3}[variant]
     try:
         specular, dark = specular_and_dark(uniform(d, 'SMM'))
-    except FloatingPointError:
+    except (FloatingPointError, np.linalg.LinAlgError):
         return
     single, _ = specular_and_dark(uniform(d, 'SMM', (0, 0)))
     assert max(dark / np.max(np.abs(single)), relative(specular, single)) > 1e-6
 
 
+def patterned_gyro(d, alg, theta):
+    """The gyrotropic tensor with a rectangle of ``eps = 6.25`` in it: a layer that couples orders."""
+    layer = dict(background=wavebit.Material(E_GYRO, M_GYRO),
+                 shapes=[dict(type='rectangle', lx=800., ly=900., material=6.25)])
+    return _legacy_wavebit_rcwa(backend='numpy', wavelength=730., period=(2000., 2000.),
+                                thickness=[d], truncation_order=(2, 2), theta=theta, phi=.19,
+                                psi=0.7, factorization='li', top=1., bot=2.25,
+                                layer_algorithm=alg, structure=[layer])
+
+
 def test_label_growth_control_breaks(control):
-    # 0.2+0.6j at 200 um: ranking by label growth leaves round trips the cap should have removed
+    # 0.2+0.6j at 200 um: ranking by label growth leaves round trips the cap should have removed.
+    # They run between orders, so the scene is one whose layer couples them; capped, ETM and SMM
+    # agree there to 1e-14, and the control puts SMM 93 off.
+    reference = amplitudes(patterned_gyro(2e5, 'ETM', 0.2+0.6j))
+    assert relative(amplitudes(patterned_gyro(2e5, 'SMM', 0.2+0.6j)), reference) < 1e-10
     control('label_growth')
     try:
-        specular, dark = specular_and_dark(uniform(2e5, 'ETM', theta=0.2+0.6j))
-    except FloatingPointError:
+        broken = relative(amplitudes(patterned_gyro(2e5, 'SMM', 0.2+0.6j)), reference)
+    except (FloatingPointError, np.linalg.LinAlgError):
         return
-    single, _ = specular_and_dark(uniform(2e5, 'ETM', (0, 0), theta=0.2+0.6j))
-    assert max(dark / np.max(np.abs(single)), relative(specular, single)) > 1e-6
+    assert broken > 1e-3
 
 
 @pytest.mark.parametrize('alg', ['ETM', 'SMM'])
@@ -270,7 +293,9 @@ def test_a_layer_written_twice_to_rounding_is_one_run(monkeypatch):
     Not bit-equal, so a bit-equality test kept them apart: the 3.5 um slice swapped labels, the
     1.5 um one did not, and SMM -- no gap medium on this path -- went 0.41 off the uncut layer at
     the plane between them. Joined to ``sqrt(eps)`` they decide together (4e-14). The control
-    puts bit equality back.
+    puts bit equality back. Since the uniform slices are decomposed order by order (issues #22
+    and #23) the control's error stays within the orders and reads 3.4e-5, not 0.41 -- still
+    seven decades above the joined runs' bound.
     """
     grating = dict(background=1., shapes=[dict(type='rectangle', lx=800., ly=900., material=6.25)])
 
@@ -293,7 +318,7 @@ def test_a_layer_written_twice_to_rounding_is_one_run(monkeypatch):
         return all(x is y or (x is not None and y is not None and x.shape == y.shape
                               and bool(xp.all(x == y))) for x, y in zip(a, b))
     monkeypatch.setattr(conventions, '_same_layer', bit_equal)
-    assert relative(amplitudes(solver(*split, 'SMM')), uncut) > 1e-3
+    assert relative(amplitudes(solver(*split, 'SMM')), uncut) > 1e-6
 
 
 def test_a_slot_zero_in_one_spelling_still_joins_the_run(monkeypatch):
@@ -302,7 +327,9 @@ def test_a_slot_zero_in_one_spelling_still_joins_the_run(monkeypatch):
     The rotation leaves rounding noise (6e-17) in slots that are exactly zero in the other
     spelling. Scaled by each slot's own size that noise is a full difference, the two slices
     decided apart, and SMM went 22 off the uncut 81.5 um slab at ``theta = 0.5+0.05j``. Scaled
-    by the pair's largest entry they join. The control puts the per-slot scale back.
+    by the pair's largest entry they join. The control puts the per-slot scale back; with the
+    slabs decomposed order by order (issues #22 and #23) its pivot on the plane's zero
+    reflection is exact, and SMM raises ``LinAlgError`` instead.
     """
     R = np.array([[np.cos(.6), 0, np.sin(.6)], [0, 1, 0], [-np.sin(.6), 0, np.cos(.6)]])
     tilted = wavebit.Material((R @ np.diag([2.4, 2.4, 3.2]) @ R.T).astype(complex))
@@ -328,7 +355,11 @@ def test_a_slot_zero_in_one_spelling_still_joins_the_run(monkeypatch):
             xp.max(xp.abs(x - y)) <= tol * max(float(xp.max(xp.abs(x))), float(xp.max(xp.abs(y))))))
             for x, y in zip(a, b))
     monkeypatch.setattr(conventions, '_same_layer', per_slot)
-    assert relative(solve(*split, 'SMM'), uncut) > 1e-2
+    try:
+        broken = relative(solve(*split, 'SMM'), uncut)
+    except np.linalg.LinAlgError:
+        return
+    assert broken > 1e-2
 
 
 def test_traced_thickness_matches_eager():
