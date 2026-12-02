@@ -116,6 +116,32 @@ Raster values stay live, but some Fourier paths record which pixels share a phas
 
 When a pattern moves every step under jit, use `('sampled', 'li')` or prepare each concrete pattern outside the transform. A recording path guards the partition under jit only up to 256 distinct phases; beyond that a traced raster is refused with `rcwa.raster_partition_transform`, while eager `jax.grad` and PyTorch check it on its values.
 
+### Raster values under NVF: exact ties
+
+Under `factorization='nvf'` a raster's normal field is built from which neighbouring pixels are
+*equal*, compared exactly, and `'contour'`, `'spectral'` and `'smooth'` also count the distinct
+values (three or more run `'distance'`). Splitting a tie by any amount, 1e-12 relative included,
+rebuilds the field. `sum R` is then smooth on each side of the tie and the two sides share one
+limit, but the value at the tie is not that limit: on an 8 x 8 raster with a 4 x 4 block of eps
+12.25 at `orders=(8, 8)`, scaling one block pixel by `1 + 1e-12` moves `sum R` by 0.26% under
+`'distance'` and 5.8% under `'contour'`, and `1e-4` by nearly the same
+([fieldalgo/wavebit#129](https://github.com/fieldalgo/wavebit/issues/129)).
+
+| Parameterization of the raster values | Under `factorization='nvf'` |
+| --- | --- |
+| One parameter per phase; every pixel of a phase moves with it | continuous; derivatives are the slope of the run |
+| Values that start distinct and do not meet | continuous |
+| Free per-pixel values starting from a pattern with ties | the first step that splits a tie jumps by a fixed amount no derivative predicts; at the tie, the derivative is the tied field's slope and no difference quotient reproduces it |
+
+For free per-pixel optimization use `factorization='li'`, which moves at O(t) through a tie.
+A preparation records the ties: `prepared.run` on a pattern whose ties split or merge raises
+`IncompatibleProblemError` with code `prepared.topology` (NaN under `jax.jit`, see above), while
+`rcwa.run` rebuilds the field at every call without saying so. Off a tie, `jax.grad` and PyTorch
+agree with a central difference to 5e-9 to 4e-8 relative. The measurements, including the truncation
+order, a tolerance that only moves the jump and a raster whose values all differ, are in
+[NVF normal methods](../../theory/rcwa/nvf-normal-methods.md#exact-ties-the-field-reads-equality-not-contrast-2026-12-02);
+the contract is pinned by `tests/api/test_raster_nvf_exact_ties.py`.
+
 ### A raster's normal field under a cell derivative
 
 Under `factorization='nvf'` a raster's normal field depends on the cell's shape, so a derivative with respect to `Stack.period` or `Stack.lattice` includes the field's own change. `rcwa.prepare` records the field and the choices it was built from (which interface pixel is nearest, for example). `prepared.run` uses the recorded field and rebuilds its derivative in the cell being differentiated, so the derivative is the one of the answer the run returns.
