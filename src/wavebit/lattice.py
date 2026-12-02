@@ -190,7 +190,18 @@ class Lattice:
         xp = np if isinstance(self.u, np.ndarray) else array_namespace(self.u)
         return xp.stack([self.u, self.v], axis=-1)
 
+    def __iter__(self):
+        """The two rows of :attr:`columns`, x then y, and nothing after them.
+
+        Without this, ``for row in A`` fell back to calling ``A[0], A[1], A[2], ...`` until an
+        ``IndexError``. NumPy raises one at ``A[2]``; JAX clamps an out-of-range index and
+        returns the last row again, so on a traced cell the loop never ended (#132).
+        """
+        columns = self.columns
+        return iter((columns[0], columns[1]))
+
     def __getitem__(self, key):
+        _check_row_key(key)
         return self.columns[key]
 
     def meshgrid_xy(self, grid_shape, backend='numpy', dtype=None):
@@ -720,6 +731,23 @@ def reduced_basis(A, transform=None):
     except Exception:                       # noqa: BLE001 - a traced basis: the general path
         aligned = False
     return Lattice(u, v, aligned)
+
+
+def _check_row_key(key):
+    """Refuse an integer index outside the ``(2, 2)`` the way NumPy does, on every backend.
+
+    JAX clamps an out-of-range index (``jnp.eye(2)[7]`` is ``[0, 1]``) where NumPy and torch
+    raise, so a traced cell would otherwise answer ``A[2]`` with its last row. Only plain
+    integers are checked; slices, arrays and traced indices go to the backend unchanged.
+    """
+    keys = key if isinstance(key, tuple) else (key,)
+    if any(k is None or k is Ellipsis for k in keys):
+        return
+    for axis, k in enumerate(keys[:2]):
+        if isinstance(k, (int, np.integer)) and not isinstance(k, (bool, np.bool_)) \
+                and not -2 <= k < 2:
+            raise IndexError(f'Lattice index {int(k)} is out of bounds for axis {axis} '
+                             f'with size 2')
 
 
 def _is_diagonal(A, tol=1e-12):
