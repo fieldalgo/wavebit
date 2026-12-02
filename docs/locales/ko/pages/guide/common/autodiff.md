@@ -116,6 +116,29 @@ print(float(radius.grad))                    # -67.08197...
 
 jit 아래에서 패턴이 매 단계 움직인다면 `('sampled', 'li')`를 쓰거나, 구체적인 패턴마다 변환 바깥에서 준비하세요. 기록하는 경로는 jit 아래에서 서로 다른 위상 256개까지만 분할을 보호합니다. 그보다 많으면 추적된 래스터를 `rcwa.raster_partition_transform`으로 거부하며, 즉시 실행 `jax.grad`와 PyTorch는 그 값으로 검사합니다.
 
+### Raster values under NVF: exact ties
+
+`factorization='nvf'` 아래에서 래스터의 법선장은 이웃 픽셀이 *같은지*를 정확히 비교해 만들고, `'contour'`,
+`'spectral'`, `'smooth'`는 서로 다른 값의 개수도 셉니다(3개 이상이면 `'distance'`로 실행). 동률을 어떤 크기로든,
+상대 1e-12라도 깨면 법선장이 다시 만들어집니다. 그러면 `sum R`은 동률 양쪽에서 매끄럽고 두 쪽은 하나의 극한을
+공유하지만, 동률에서의 값은 그 극한이 아닙니다. eps 12.25의 4 x 4 블록이 있는 8 x 8 래스터에서
+`orders=(8, 8)`일 때, 블록 픽셀 하나에 `1 + 1e-12`를 곱하면 `sum R`이 `'distance'`에서 0.26%, `'contour'`에서
+5.8% 움직이고, `1e-4`도 거의 같은 만큼 움직입니다([fieldalgo/wavebit#129](https://github.com/fieldalgo/wavebit/issues/129)).
+
+| 래스터 값의 매개변수화 | `factorization='nvf'` 아래 |
+| --- | --- |
+| 위상마다 매개변수 하나, 위상의 모든 픽셀이 함께 움직임 | 연속. 미분은 실행의 기울기 |
+| 처음부터 서로 다르고 서로 만나지 않는 값 | 연속 |
+| 동률이 있는 패턴에서 시작한 픽셀별 자유 값 | 동률을 깨는 첫 단계가 어떤 미분도 예측하지 못하는 일정한 크기만큼 뜀. 동률에서 미분은 동률 법선장의 기울기이며 어떤 차분 몫도 이를 재현하지 못함 |
+
+픽셀별 자유 최적화에는 동률을 지나며 O(t)로 움직이는 `factorization='li'`를 쓰세요. 준비는 동률을 기록합니다.
+동률이 갈라지거나 합쳐진 패턴에 대한 `prepared.run`은 코드 `prepared.topology`의 `IncompatibleProblemError`를
+일으키고(`jax.jit` 아래에서는 NaN, 위 참조), `rcwa.run`은 매 호출마다 법선장을 다시 만들며 아무 말도 하지 않습니다.
+동률 밖에서 `jax.grad`와 PyTorch는 중앙 차분과 상대 5e-9에서 4e-8까지 일치합니다. 절단 차수, 도약을 옮기기만 하는 허용
+오차, 값이 모두 다른 래스터를 포함한 측정은
+[NVF 법선 방법](../../theory/rcwa/nvf-normal-methods.md#exact-ties-the-field-reads-equality-not-contrast-2026-12-02)에
+있고, 계약은 `tests/api/test_raster_nvf_exact_ties.py`가 고정합니다.
+
 ### 셀 미분 아래 래스터의 법선장
 
 `factorization='nvf'` 아래에서 래스터의 법선장은 셀 모양에 의존하므로, `Stack.period`나 `Stack.lattice`에 대한 미분은 법선장 자체의 변화를 포함합니다. `rcwa.prepare`는 법선장과, 그것을 만들 때의 선택(예를 들어 어떤 경계면 픽셀이 가장 가까운지)을 기록합니다. `prepared.run`은 기록된 법선장을 쓰고 그 미분을 미분하는 셀에서 다시 만들므로, 미분은 실행이 반환하는 답의 미분입니다.

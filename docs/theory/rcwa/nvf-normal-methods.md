@@ -708,6 +708,9 @@ pre-change tree.
 - **Multi-phase rasters** (3+ distinct values) delegate to `'distance'` under `'contour'`,
   `'spectral'` and `'smooth'` alike — the two-phase indicator cannot say which of three
   materials is inside, and the distance mask sees every interface.
+- **Exact ties are read exactly.** The mask and the value count compare values with `!=`, so
+  splitting a tie by 1e-12 rebuilds the field and moves `R` by a fixed amount; see
+  [exact ties](#exact-ties-the-field-reads-equality-not-contrast-2026-12-02).
 - **Thin features** under `'contour'`: a strip narrower than ~1.4 sigma px loses its 0.5
   crossing and vanishes from the *field* (the permittivity is untouched); such pixels get
   the nearest surviving contour's direction. The threshold is `0.35/sqrt(N)` of the
@@ -1041,6 +1044,158 @@ The circular projector's magnitude had its own defect on this path: `|grad d|` t
 at its exact zeros (4 of 256 pixels on the rod), and `max`'s derivative carried the NaN to every
 pixel, so a cell derivative through `nvf_projector='circular'` read `[nan, nan]` even without a
 record. The root is guarded now and the values are unchanged.
+
+## Exact ties: the field reads equality, not contrast (2026-12-02)
+
+The raster field is built from two exact comparisons of the layer's values.
+`_interface_mask` marks every pixel that differs from a 4-neighbour (`eps != roll(eps)`), and
+`'contour'`, `'spectral'` and `'smooth'` count the distinct values (`np.unique`) and delegate to
+`'distance'` at three or more. Neither comparison looks at *how much* two values differ. So a
+pixel that leaves a tie with its neighbours by any amount, 1e-12 relative included, becomes an
+interface of its own, and the field is rebuilt around it
+([fieldalgo/wavebit#129](https://github.com/fieldalgo/wavebit/issues/129)).
+The permittivity Fourier coefficients themselves are continuous; only the field jumps.
+This is the raster counterpart of the painted-layer equality step that contrast weighting
+removed in [normal-field known limits §1a](../../validation/rcwa/normal-field-known-limits.md);
+the raster constructions have no such weighting.
+
+**Scene.** 8 x 8 raster, a centred 4 x 4 block of eps 12.25 in air, 400 nm square cell, 150 nm
+thick, 900 nm, p-polarized normal incidence, `orders=(8, 8)` unless a row says otherwise.
+Pixel `[2, 3]` (on the block's top edge; `[3, 3]` below it is interior) is multiplied by
+`1 + t`. Measured 2026-12-02 on `main` at `902d6cde`, NumPy 2.5.5, SciPy 1.18.1, contourpy
+1.4.0, Python 3.12.3, Linux x86-64, float64, one BLAS thread.
+
+**Where it splits.** The base mask grows from 28 to 29 pixels (`[3, 3]` joins it) and the
+lifted 40 x 40 mask from 156 to 180 cells; the field is the same for every `t != 0` tested
+(1e-12 to 1e-4, either sign).
+
+| | pixels whose normal moved | their mean angle change | zero-normal pixels | relative change of the Fourier coefficients (`\|m\|, \|n\| <= 16`) of `n_x^2`, `n_x n_y` |
+|---|---:|---:|---:|---|
+| `'distance'` | 119 of 1600 | 62 deg | 4 → 15 | 0.28, 0.43 |
+| `'contour'` | 1549 of 1600 | 13 deg | 0 → 15 | 0.33, 0.68 |
+
+`'contour'` changes almost everywhere because the third value hands the whole layer to
+`'distance'`; `'distance'` changes only around the new interface.
+
+**What moves R, separated.** *Mask fixed*: `_interface_mask` reads the pattern with the split
+pixel put back to 12.25. *Geometry fixed*: the whole field construction (mask, value count,
+indicator) reads it. The permittivity is live in every row.
+
+| `sum R` | t = 0 | -1e-12 | +1e-12 | +1e-8 | +1e-4 |
+|---|---:|---:|---:|---:|---:|
+| `'distance'` | 0.0378425689 | 0.0379414022 | 0.0379414022 | 0.0379414022 | 0.0379405048 |
+| `'distance'`, mask fixed | 0.0378425689 | 0.0378425689 | 0.0378425689 | 0.0378425688 | 0.0378416454 |
+| `'contour'` | 0.0358512800 | 0.0379414022 | 0.0379414022 | 0.0379414022 | 0.0379405048 |
+| `'contour'`, mask fixed | 0.0358512800 | 0.0378425689 | 0.0378425689 | 0.0378425688 | 0.0378416454 |
+| `'contour'`, geometry fixed | 0.0358512800 | 0.0358512800 | 0.0358512800 | 0.0358512799 | 0.0358503892 |
+| `factorization='li'` | 0.0367880755 | 0.0367880755 | 0.0367880755 | 0.0367880754 | 0.0367871630 |
+
+`'distance'` jumps by 9.88e-5 (0.26%), all of it the mask. `'contour'` jumps by 2.090e-3
+(5.83%): 1.991e-3 from the delegation to `'distance'` and 9.9e-5 from the mask. Fixing what
+the field reads restores continuity in both, so nothing else in the solve is involved.
+
+**The two sides share one limit.** `R(t) - R(0)`, each cell giving `-t`, then `+t`:
+
+| t | `'distance'` | `'contour'` | `'li'` |
+|---:|---:|---:|---:|
+| ±1e-14 | +9.883e-5, +9.883e-5 | +2.090e-3, +2.090e-3 | -7e-14, -4e-15 |
+| ±1e-10 | +9.883e-5, +9.883e-5 | +2.090e-3, +2.090e-3 | +9.3e-13, -9.8e-13 |
+| ±1e-6 | +9.884e-5, +9.882e-5 | +2.090e-3, +2.090e-3 | +9.1e-9, -9.1e-9 |
+| ±1e-3 | +1.078e-4, +8.986e-5 | +2.099e-3, +2.081e-3 | +9.1e-6, -9.1e-6 |
+| ±1e-2 | +1.888e-4, +9.28e-6 | +2.180e-3, +2.001e-3 | +9.1e-5, -9.1e-5 |
+
+`R` is smooth on each side, the one-sided limits agree, and `R(0)` is an isolated value off
+that limit. It is not a step between two branches.
+
+**Controls** (same scene, same `t` list; every value moves at O(t)):
+
+- *A neighbour that starts different*: pixel `[2, 3]` starts at 12.25 x 1.1. `R` moves by at most
+  9.7e-7 at `t = 1e-4` under both methods and Li, and 9.6e-11 at `t = 1e-8`.
+- *The whole block scaled*: every block pixel times `1 + t` keeps every tie. `'distance'` moves
+  1.4e-9 at `t = 1e-8`, `'contour'` 1.3e-9, Li 1.4e-9.
+- *A background pixel*: `[1, 3]`, air above the block, times `1 + t` jumps too: `'distance'`
+  -5.46e-5, `'contour'` +1.94e-3, Li continuous.
+
+**Truncation order.** Relative jump `(R(1e-12) - R(0)) / R(0)`; `R(-1e-12)` equals
+`R(1e-12)` to 1e-12 in every row. Li moves by less than 5e-12, relative, at every order.
+
+| orders | `'distance'` | `'contour'` |
+|---:|---:|---:|
+| 4 | 1.89e-3 | 1.39e-1 |
+| 8 | 2.61e-3 | 5.83e-2 |
+| 12 | 4.94e-4 | 3.13e-2 |
+| 16 | 1.29e-3 | 2.07e-2 |
+
+The floor lift is a block repeat, so a finer Fourier grid draws the same staircase and the
+tie is the same tie at every order. `'distance'`'s jump stays between 0.05% and 0.26% with no
+trend over orders 4 to 16; `'contour'`'s falls from 14% to 2.1%. Which side is closer to the
+converged answer was not measured.
+
+**A tolerance moves the jump.** Reading the field from values clustered within a relative
+`tau` (mask, count and indicator alike) gives `R(0)`'s value inside `|t| < tau` and the split
+value outside, with the same jump:
+
+| `tau` | `t = ±0.5 tau` | `t = ±2 tau` |
+|---|---|---|
+| 1e-9, `'distance'` | 0.03784256889, 0.03784256889 | 0.03794140226, 0.03794140223 |
+| 1e-6, `'distance'` | 0.03784257351, 0.03784256427 | 0.03794142020, 0.03794138430 |
+| 1e-9, `'contour'` | 0.03585127998, 0.03585127997 | 0.03794140226, 0.03794140223 |
+| 1e-6, `'contour'` | 0.03585128443, 0.03585127552 | 0.03794142020, 0.03794138430 |
+
+**A raster whose values all differ.** Multiplying every pixel by `1 + 1e-9 x` a standard normal
+draw makes all 64 base pixels interfaces. The lifted grid still has 5 x 5 blocks, so the field is
+the one of 64 separate inclusions: `'distance'` and `'contour'` both give 0.0358868301 (binary:
+0.0378425689, 0.0358512800). Li moves by 1.8e-11.
+
+**Derivatives.** The value derivative never involves the field (see the cell-derivative section
+above): `jax.grad` and PyTorch differentiate the answer the run returns, with the field read at
+the point. Pixel `[2, 3] = 12.25 s`, derivative of `sum R` in `s`, eager `jax.grad` and PyTorch
+autograd through `rcwa.run`. Off the tie, the relative difference of `jax.grad` from a NumPy
+central difference with `h = 1e-4`, which stays on that side (PyTorch agrees with JAX to 1.0e-12
+or better in every row):
+
+| t | `'distance'` | `'contour'` | `'li'` |
+|---:|---:|---:|---:|
+| -1e-2 | 1.4e-8 | 1.4e-8 | 3.0e-8 |
+| -1e-3 | 9.7e-9 | 9.7e-9 | 1.5e-9 |
+| +1e-3 | 4.8e-9 | 4.8e-9 | 8.8e-9 |
+| +1e-2 | 4.4e-8 | 4.4e-8 | 3.1e-8 |
+
+At the tie, with `h = 1e-6` (a step of 1e-6 carries ~1e-6 of rounding in these runs, as the
+off-tie rows show when repeated with it):
+
+| | derivative at `t = 0` | central difference across the tie | derivative at `t = 1e-6` |
+|---|---:|---:|---:|
+| `'distance'` | -9.2346e-3 | -8.9742e-3 | -8.9742e-3 |
+| `'contour'` | -8.9077e-3 | -8.9742e-3 | -8.9742e-3 |
+| `'li'` | -9.1251e-3 | -9.1251e-3 | -9.1251e-3 |
+
+At the tie the derivative is the tied field's slope, and no difference quotient of the run
+reproduces it: a central difference across the tie measures the split field's slope, and a
+one-sided one diverges as `jump / h`.
+
+**What this means for an optimizer.** A raster NVF answer is a smooth function of pixel
+values only while every equality between neighbouring pixels, and under `'contour'`,
+`'spectral'` and `'smooth'` the number of distinct values, stays fixed:
+
+- Supported: one parameter per phase, every pixel of the phase moving with it, as in the
+  whole-block control. Derivatives agree with the run.
+- Not supported: free per-pixel values started from a pattern with ties. The first step that
+  moves one pixel of a tied group breaks the tie, and `R` jumps by a fixed amount (here 0.26%
+  under `'distance'`, 5.8% under `'contour'`) that no gradient predicts. Once every pixel has
+  moved, all values differ and the field treats every pixel as its own inclusion. Use
+  `factorization='li'`, which is continuous through ties.
+- Detecting it: a preparation records the mask and the value count, so `prepared.run` on a
+  pattern whose ties split or merge raises `IncompatibleProblemError` with code
+  `prepared.topology` (under `jax.jit`, see the held raster preparation in the
+  [autodiff guide](../../guide/common/autodiff.md)).
+  `rcwa.run`, which prepares at every call, rebuilds the field and says nothing.
+
+A continuous construction would have to weight each interface by its contrast, as the painted
+field does, in the mask and in the value count alike. It would change the frozen record's
+contract (which keys on exact equality) and was not attempted here. Pinned in
+`tests/api/test_raster_nvf_exact_ties.py`; the measurement scripts and raw outputs are kept with
+the research records, as for the other tables on this page.
 
 ## Verification
 
