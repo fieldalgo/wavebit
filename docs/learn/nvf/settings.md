@@ -13,9 +13,11 @@ Wavebit accepts material structures in two main forms. **Raster and shape descri
 Figure 6-1. A circle represented by pixels and by a circle shape
 ```
 
-| Item | Raster: pixel array | Shape: shape dictionaries |
+The table describes the scalar-material layers used in this course. Declare each layer with `rcwa.Layer` and put the layers in `rcwa.Stack.layers`, from bottom to top. A raster layer cannot also declare a background or regions. [Tensor materials](../../guide/rcwa/full-tensor-patterns.md) have additional factorization and projector restrictions.
+
+| Item | Raster: pixel array | Shape: geometry and material regions |
 | --- | --- | --- |
-| Input | Array of shape `(number of layers, y pixels, x pixels)` | `background` and `shapes` per layer |
+| Input | `rcwa.Layer(thickness=..., epsilon=...)`, with one `(Ny, Nx)` permittivity array per layer | `rcwa.Layer(thickness=..., background=Material(...), regions=(rcwa.Region(geometry=..., material=...), ...))` |
 | Default Fourier method | `sampled` | `integrated` |
 | Default factorization | `li` | `nvf` |
 | Enabling NVF | Specify `factorization='nvf'` | The default; may also be specified explicitly |
@@ -35,13 +37,21 @@ Figure 6-1. A circle represented by pixels and by a circle shape
 | NVF projector construction | `nvf_projector` | How should the decomposition reference P be constructed? | Raster / shape NVF |
 | Retained Fourier orders | `orders` | How many Fourier modes should the optical calculation retain? | Both input types |
 
-**The reference API uses the newer names.** The former `normal_method`, `normal_grid`, and `projector` were renamed to `raster_normal_method`, `shape_nvf_grid_size`, and `nvf_projector`, respectively. The former names are not accepted as aliases. `shape_nvf_grid` was only a candidate name, never an actual keyword. Option values and numerical algorithms are unchanged. The reference JobSpec schema version is **10**, and its Python constructor supplies that version. Older saved files require reversing the layer list together with the corresponding thickness and material arrays. Field-sample depth `d` becomes height `h_total − d`, and existing z-coupled tensors require the corresponding coordinate transformation as well. Here `h_total = sum(thickness)` is the total structure height. Changing only a version number does not preserve the same sample. See the [coordinate migration rules](../../reference/common/conventions.md).
+Set these options on `rcwa.Numerics`. The former `normal_method`, `normal_grid`, and `projector` are not accepted as aliases; use `raster_normal_method`, `shape_nvf_grid_size`, and `nvf_projector`. `shape_nvf_grid` was only a candidate name, never an actual keyword.
+
+To save a current calculation, create a `wavebit.Job` containing the physical problem, numerics and execution policy. `Job.to_json()` writes the **`wavebit.job/v2`** schema; see [reproducible jobs](../../guide/common/specs.md).
+
+:::{admonition} Earlier interface
+:class: earlier-interface
+
+`JobSpec` version 10 belongs to the retired interface. Convert a v10 document with `wavebit.migration.migrate_legacy_jobs(document, units=Units(...))`, which returns current `Job` objects. Files from older JobSpec versions first need their historical coordinate and material migration; changing a version number alone does not preserve the same sample. See the [migration guide](../../migration/index.md) and [historical job manual](../../migration/jobs-v1.md).
+:::
 
 ## Coefficient construction and product rules are independent
 
 `fourier_coefficients` selects how material Fourier coefficients are obtained, whereas `factorization` selects how discontinuous products are treated. Raster input permits all four combinations of sampled/integrated with li/nvf. A third factorization, the opt-in `'laurent'` (the direct rule for every product), exists for comparison with solvers that use it; this course does not use it. Integrated raster accounts for integrals over each rectangular pixel, but it does not turn the input's staircase geometry into a smooth circle.
 
-For simple circles, ellipses, and rotated rectangles, the shape path can construct material coefficients through analytic integration. A `type='polygon'` outline (since 2026-10-15) is transformed exactly on the painting route instead; see [polygon regions](../../guide/rcwa/boundary-modeling.md#polygon-regions). Not every combination of shapes is handled in closed form, however. Painting overlapping curves, for example, involves polygonal approximations and separate geometry-accuracy controls. NVF projector coefficients also require numerical integration, so “analytic integration of material coefficients” does not mean “an exact closed-form optical solution.”
+For simple circles, ellipses, and rotated rectangles, the shape path can construct material coefficients through analytic integration. An `rcwa.Polygon` outline is transformed exactly on the painting route instead; see [polygon regions](../../guide/rcwa/boundary-modeling.md#polygon-regions). Not every combination of shapes is handled in closed form, however. Painting overlapping curves, for example, involves polygonal approximations and separate geometry-accuracy controls. NVF projector coefficients also require numerical integration, so “analytic integration of material coefficients” does not mean “an exact closed-form optical solution.”
 
 ```{figure} ../../figures/learn/nvf/08-settings.svg
 :alt: Construction method, projector type, sample count, and Fourier orders are different settings
@@ -76,7 +86,7 @@ Shape geometry can define auxiliary and projector fields directly from its bound
 
 This does not turn the shape into 128×128 material pixels. It changes **the spacing at which auxiliary J and P are sampled**, while keeping the geometry and Fourier orders fixed. Doubling it quadruples the number of samples, but does not necessarily quadruple total runtime.
 
-The default is `max(1024, 4Nx+1, 4Ny+1)`. An explicitly supplied grid that is too small may be rejected for failing the minimum required by the retained Fourier orders. A finer grid reduces sampling error in projector coefficients; convergence of values and gradients must be checked separately.
+For `orders=(Mu, Mv)`, the default is `max(1024, 4*Mu+1, 4*Mv+1)`. An explicit `shape_nvf_grid_size` accepts any positive integer. Below `max(4*Mu+1, 4*Mv+1)`, `check` reports a warning and execution emits `ShapeGridWarning`; the grid is used as supplied. Projector frequencies beyond its interpolant's bandwidth are zero rather than aliased. A finer grid refines the projector coefficients; convergence of values and gradients must be checked separately.
 
 Raster uses the original image resolution, increasing it to an anti-aliasing lower bound when needed. A user-supplied shape_nvf_grid_size does not control that path, so the reference API rejects it explicitly for raster input. To improve raster geometry accuracy, represent the original shape with finer pixels; simply replicating pixels does not recover missing boundary information.
 

@@ -290,7 +290,15 @@ electric-to-magnetic p scale included. The incident power is the sum of these
 weights times the squared amplitude magnitudes. A single `PlaneWave` illuminates
 the single central order.
 
-For real transverse wavevectors, finite-stack absorption is `result.absorption`,
-`result.outputs['power_entering'] - result.T.sum(axis=(1, 2))`. Incident/reflected interference
-is included in `power_entering`, so replacing it by `1-R.sum()` requires a lossless incident
-medium.
+For `IncidentOrders`, read boundary powers from `result.outputs['top']` and
+`result.outputs['bottom']`. Read finite-stack absorptance from `result.absorption` when it is
+defined: external sources only, with one periodic group averaged over a cell or an
+infinite-plane average. Finite rectangles and multi-group cell averages do not define this
+absorptance. With lossless outer media it is one minus the total outgoing power divided by
+total incoming power; with lossy outer media `result.absorption` also includes
+incoming/outgoing interference. See [boundary-power observations](coherent-illumination.md).
+
+Only a single `PlaneWave` result exposes `power_entering` and per-order `T`, giving
+`result.absorption = result.outputs['power_entering'] - result.T.sum(axis=(1, 2))`.
+`IncidentOrders` does not expose those observations. Replacing the single-wave
+`power_entering` by `1-R.sum(axis=(1, 2))` requires a lossless incident medium.

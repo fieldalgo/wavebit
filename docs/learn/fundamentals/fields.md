@@ -146,7 +146,7 @@ For single-plane-wave results, `prepared.run` and `field` support automatic diff
 
 Coordinates such as `z=[50., 100.]` instead give the change at fixed heights. Differentiation is valid over intervals in which the samples remain within the same layers. When an interface crosses a sample, the local material and normal field components may change, so a smooth derivative cannot be expected there. With JAX `jit`, keep the input range such that coordinates remain inside the stack.
 
-Runs with other sources, such as several `PlaneWave`s, a `GaussianBeam` or a dipole, use concrete numerical values to group sources and split layers and refuse a JAX-traced input. The differentiation discussion above applies to single-plane-wave runs.
+Runs with other sources, such as several `PlaneWave`s, a `GaussianBeam` or a dipole, use concrete values to group sources and split layers. They refuse inputs traced under `jax.jit` or `jax.vmap`, but eager `jax.grad` reads the primal values and differentiates admitted live inputs, as PyTorch does. Layer-thickness and interior-field derivatives have been checked for two plane waves and dipoles. A dipole must remain inside its selected host layer; crossing an interface is not a smooth derivative. A held preparation fixes the cell, wavelengths and source grouping. See [execution scope and validation](../../guide/rcwa/coherent-illumination.md) for source-specific restrictions and the measured derivative coverage.
 :::
 
 ### Fields beside material walls

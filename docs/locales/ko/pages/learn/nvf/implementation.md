@@ -47,4 +47,4 @@ K는 유한 Fourier 공간에서 사용하는 횡방향 재료 응답의 블록�
 
 여기서 `epz_i=A⁻¹`은 법선 성분의 `B⁻¹`과 다릅니다. 경계가 xy 평면 안에서 방향을 바꾸고, 층은 z 방향으로 같은 단면이라는 설정을 떠올리면 됩니다. 교차 슬롯의 마이너스 부호도 실제 재료에 음의 값을 추가한다는 뜻이 아니라 엔진의 변수·방정식 규약입니다.
 
-일반 사용자는 이 행렬들을 직접 만들 필요가 없습니다. `rcwa.run(problem, numerics=rcwa.Numerics(factorization='nvf', ...))`가 구성과 광학 계산을 이어 줍니다. 현재 API는 미리 조립한 재료 행렬을 받지 않습니다. 이전 인터페이스의 `solve_conv()`가 그런 행렬을 받았고, 그때 factorization 설정을 바꿔도 전달한 행렬이 다시 조립되지는 않았습니다.
+일반 사용자는 이 행렬들을 직접 만들 필요가 없습니다. `rcwa.run(problem, numerics=rcwa.Numerics(factorization='nvf', ...))`가 구성과 광학 계산을 이어 줍니다. 행렬을 직접 구성하려면 현재 API의 `rcwa.operators.assemble()`이 반환한 연산자의 배열을 교체한 뒤 `rcwa.operators.solve()`에 전달할 수 있습니다. 이 호출은 전달한 행렬을 그대로 사용하며 factorization 설정에 따라 다시 조립하지 않습니다. 물리적 적층 구조, 파장과 수치 설정은 조립할 때의 조건과 일치해야 합니다. [보조 행렬을 직접 전달하는 예제](../../guide/rcwa/nvf-method-selection.md)를 참고하세요.

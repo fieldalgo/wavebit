@@ -92,14 +92,43 @@ Each refusal is a structured error with its code:
 
 ## Measuring modes in a run: `ModeMonitor`
 
+This standalone CPU example launches the fundamental mode through a straight dielectric
+slab. The source at z = -1 µm and the monitor at z = 0.5 µm lie inside the domain
+(-2 to 2 µm along z), and the core continues through both z absorbers. The y axis is
+invariant, so the spectral energies are per metre of y, in J/(Hz·m).
+
 ```python
-outputs = fdtd.Outputs(monitors=(
-    fdtd.ModeMonitor('out', plane=fdtd.Plane(z=3.), wavelengths=(1.5, 1.55), modes=2),))
-spectrum = fdtd.run(problem.replace(outputs=outputs), numerics=numerics)['out']
-spectrum.forward_energy, spectrum.backward_energy   # (wavelengths, modes), J/Hz
-spectrum.forward, spectrum.backward                  # complex amplitudes, sqrt(J/Hz)
-spectrum.effective_index, spectrum.modes[0][0]       # the modes it projected on
+from wavebit import Material, Units, fdtd
+
+problem = fdtd.Problem(
+    units=Units(length='um'),
+    scene=fdtd.Scene(
+        domain=fdtd.Domain(size=(5., .05, 4.)),
+        background=Material(epsilon=2.085136),
+        boundaries=fdtd.Boundaries(
+            x=fdtd.Open(), y=fdtd.InvariantAxis(), z=fdtd.Open()),
+        structures=(fdtd.Structure(
+            'core', shape=fdtd.SnappedSlab(x=(-.75, .75)),
+            material=Material(epsilon=4.), continuation=('z-', 'z+')),)),
+    sources=(fdtd.ModeSource(
+        'src', plane=fdtd.Plane(z=-1.), direction='+z', mode=0,
+        pulse=fdtd.GaussianPulse(wavelength=1.55, frequency_sigma_hz=1.5e13)),),
+    outputs=fdtd.Outputs(monitors=(fdtd.ModeMonitor(
+        'out', plane=fdtd.Plane(z=.5), wavelengths=(1.55,), source='src'),)),
+)
+numerics = fdtd.Numerics(
+    grid=fdtd.UniformGrid(spacing=.05),
+    duration=fdtd.Duration(periods=50, source='src'),
+)
+assert fdtd.check(problem, numerics=numerics).ok
+result = fdtd.run(problem, numerics=numerics)
+spectrum = result['out']
+print(spectrum.forward_energy)  # (wavelengths, modes), J/(Hz*m)
+print(spectrum.forward_energy[:, 0] / spectrum.injected_energy)  # transmission near 1
 ```
+
+The transmission is a check of this straight discrete guide. Converge grid spacing,
+absorber thickness and duration for the geometry and observable you need.
 
 At each wavelength the monitor solves the plane's modes exactly as `solve_modes` would and
 projects the run's Fourier-transformed fields onto them: the node-plane E and the mean of
@@ -129,14 +158,8 @@ A smoothed core is refused at an `Open` face.
 
 ## Launching a mode: `ModeSource`
 
-```python
-source = fdtd.ModeSource('src', plane=fdtd.Plane(z=-2.), direction='+z', mode=0,
-                         pulse=fdtd.GaussianPulse(wavelength=1.55, frequency_sigma_hz=1.5e13))
-monitor = fdtd.ModeMonitor('t', plane=fdtd.Plane(z=2.), wavelengths=(1.55,), source='src')
-# ... run ...
-t = result['t']
-t.forward_energy[:, 0] / t.injected_energy   # the TE0 power transmission
-```
+The runnable example above launches mode 0 toward +z and sets `source='src'` on
+the monitor so that it also records the source's injected spectrum.
 
 `ModeSource` launches mode `mode` of `solve_modes` on `plane`, solved at the pulse's centre
 wavelength, toward `direction` (`'+'` or `'-'` the plane's normal). The plane has the window,
@@ -169,11 +192,16 @@ reverse-mode differentiation of the whole run (see
 every time step, so its memory grows with the step count: on the JAX backend on a CPU, a run
 as long as the validation setups (about twelve thousand steps) did not fit in memory. For a
 long run, set `Numerics(checkpoint_steps=K)`. It recomputes segments of `K` steps instead of
-storing them, on JAX and on Torch, on a CPU as well as on CUDA, so that a run of `K**L` steps
+storing them, on JAX and on Torch on CPU, so that a run of `K**L` steps
 stores about `L * K` states. It needs a fixed `Duration`, not a `DecayStop`. The
 [checkpointing record](../../validation/fdtd/checkpointing.md) gives the schedule and its
 measured memory; through it, this source's derivatives equal the ordinary scan's to 1e-12
 ([validation record](../../validation/fdtd/fdtd-mode-source.md)).
+
+Runs with `ModeSource` or `ModeMonitor` require CPU execution. The separate
+[Torch CUDA route](../../validation/fdtd/general-cuda.md) supports checkpointing only
+within its admitted source and observation scope; it does not admit these mode sources
+or monitors.
 
 ## Accuracy
 

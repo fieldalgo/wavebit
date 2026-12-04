@@ -17,8 +17,8 @@ This course recommends starting with the public API. If you read internal functi
 
 ## Exercises
 
-1. Change `material=4.` to 1 in Example 1. The material contrast between the patterned region and background disappears. Check whether changing the circle size also stops changing the result. The substrate remains, so total reflectance need not become zero.
-2. Change Example 1's `orders=(2, 2)` to `(3, 1)`. Check that the output array shape is `(3,7)`, and explain why using the mode-count formula.
+1. Change the region's `Material(4.)` to `Material(1.)` in Example 1. The material contrast between the patterned region and background disappears. Check whether changing the circle size also stops changing the result. The substrate remains, so total reflectance need not become zero.
+2. Call Example 1's `run(order=(3, 1))`. Check that `result.T.shape` is `(1, 3, 7)`, with axes `(wavelength, order_v, order_u)`, and explain why using the mode-count formula. Selecting its one wavelength with `result.T[0]` gives shape `(3, 7)`.
 3. In Chapter 3's 50:50 example, set both permittivities to 4. Calculate whether A and B⁻¹ become equal and Δ becomes zero.
 4. Explain how n and J differ at the right boundary of a circle and at its center. In the interaction, compare θ=30° with −150° and check why opposite arrows give the same P.
 5. In the JAX example, increase only shape_nvf_grid_size and compare both T and dT/dε. Then increase only the truncation order and compare again. Record why agreement with finite differences and convergence of a physical gradient are separate questions.

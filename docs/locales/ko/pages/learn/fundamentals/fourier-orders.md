@@ -12,7 +12,7 @@ H=(2N_x+1)(2N_y+1).
 
 예를 들어 `orders=(2, 1)`이면 {math}`N_x=2`, {math}`N_y=1`입니다. x 방향 차수는 −2, −1, 0, 1, 2로 **5개**, y 방향 차수는 −1, 0, 1로 **3개**이므로 전체 성분 수는 {math}`H=5\times3=15`입니다.
 
-다중 입사 차수 설정은 실제 차수 창을 확장하거나 옮길 수 있으므로 그때는 `result.reflection.orders_u`, `orders_v`를 직접 읽습니다.
+단일 `PlaneWave`에서는 `result.reflection.orders_u`, `orders_v`로 반환된 차수를 확인합니다. `IncidentOrders`는 `Outputs(diffraction=False)`를 지정해 경계 전력과 요청한 필드를 읽으며, 결과에 `reflection`이나 `transmission` 관측값이 없고 그룹별 차수 창도 제공하지 않습니다. 입사 차수 라벨은 지정한 `Numerics(orders=...)` 안에 있어야 합니다. 이 수치 차수를 높이면서 필요한 경계 전력이나 필드를 비교하세요. [다중 입사 차수](multiple-beams.md)를 참고합니다.
 
 ```{figure} ../../figures/learn/learn/10-orders.svg
 :alt: Fourier 차수 격자와 결과 배열의 행·열 대응

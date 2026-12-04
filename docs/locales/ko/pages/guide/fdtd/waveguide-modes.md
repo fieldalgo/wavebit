@@ -84,14 +84,43 @@ modes.axes, modes.coordinates['Ex']  # ('y', 'x') and the coordinates of those p
 
 ## 실행에서 모드 재기: `ModeMonitor`
 
+다음은 곧은 유전체 슬래브에 기본 모드를 내보내는 독립 실행 가능한 CPU 예제입니다.
+z = -1 µm의 광원과 z = 0.5 µm의 측정기는 영역 안에 있습니다(z 범위는 -2부터 2 µm).
+코어는 양쪽 z 흡수층을 지나 이어집니다. y축은 불변이므로 스펙트럼 에너지는 y축 미터당
+값이며, 단위는 J/(Hz·m)입니다.
+
 ```python
-outputs = fdtd.Outputs(monitors=(
-    fdtd.ModeMonitor('out', plane=fdtd.Plane(z=3.), wavelengths=(1.5, 1.55), modes=2),))
-spectrum = fdtd.run(problem.replace(outputs=outputs), numerics=numerics)['out']
-spectrum.forward_energy, spectrum.backward_energy   # (wavelengths, modes), J/Hz
-spectrum.forward, spectrum.backward                  # complex amplitudes, sqrt(J/Hz)
-spectrum.effective_index, spectrum.modes[0][0]       # the modes it projected on
+from wavebit import Material, Units, fdtd
+
+problem = fdtd.Problem(
+    units=Units(length='um'),
+    scene=fdtd.Scene(
+        domain=fdtd.Domain(size=(5., .05, 4.)),
+        background=Material(epsilon=2.085136),
+        boundaries=fdtd.Boundaries(
+            x=fdtd.Open(), y=fdtd.InvariantAxis(), z=fdtd.Open()),
+        structures=(fdtd.Structure(
+            'core', shape=fdtd.SnappedSlab(x=(-.75, .75)),
+            material=Material(epsilon=4.), continuation=('z-', 'z+')),)),
+    sources=(fdtd.ModeSource(
+        'src', plane=fdtd.Plane(z=-1.), direction='+z', mode=0,
+        pulse=fdtd.GaussianPulse(wavelength=1.55, frequency_sigma_hz=1.5e13)),),
+    outputs=fdtd.Outputs(monitors=(fdtd.ModeMonitor(
+        'out', plane=fdtd.Plane(z=.5), wavelengths=(1.55,), source='src'),)),
+)
+numerics = fdtd.Numerics(
+    grid=fdtd.UniformGrid(spacing=.05),
+    duration=fdtd.Duration(periods=50, source='src'),
+)
+assert fdtd.check(problem, numerics=numerics).ok
+result = fdtd.run(problem, numerics=numerics)
+spectrum = result['out']
+print(spectrum.forward_energy)  # (wavelengths, modes), J/(Hz*m)
+print(spectrum.forward_energy[:, 0] / spectrum.injected_energy)  # transmission near 1
 ```
+
+이 투과율은 곧은 이산 도파관에 대한 검사입니다. 필요한 형상과 관측량에 대해 격자 간격,
+흡수층 두께와 실행 시간을 바꾸어 수렴을 확인하세요.
 
 측정기는 각 파장에서 `solve_modes`와 똑같이 면의 모드를 풀고, 실행의 푸리에 변환 장을 그
 모드들에 사영합니다. 노드 면의 E와 두 H 반 칸 면의 평균을 짝짓는데, `FluxMonitor`와 같은
@@ -117,14 +146,8 @@ continuation=('z-', 'z+'))`, 또는 슬래브가 뻗어 있는 축의 면을 지
 
 ## 모드 내보내기: `ModeSource`
 
-```python
-source = fdtd.ModeSource('src', plane=fdtd.Plane(z=-2.), direction='+z', mode=0,
-                         pulse=fdtd.GaussianPulse(wavelength=1.55, frequency_sigma_hz=1.5e13))
-monitor = fdtd.ModeMonitor('t', plane=fdtd.Plane(z=2.), wavelengths=(1.55,), source='src')
-# ... run ...
-t = result['t']
-t.forward_energy[:, 0] / t.injected_energy   # the TE0 power transmission
-```
+위의 실행 가능한 예제는 0번 모드를 +z 방향으로 내보내고, 측정기에 `source='src'`를
+지정하여 광원이 주입한 스펙트럼도 기록합니다.
 
 `ModeSource`는 펄스 중심 파장에서 `plane` 위에 푼 `solve_modes`의 `mode`번 모드를
 `direction`(면 법선의 `'+'` 또는 `'-'`) 쪽으로 내보냅니다. 면의 창, 경계면, 거부는
@@ -153,11 +176,15 @@ JAX와 Torch 백엔드에서 광원의 `amplitude`, `phase`, `delay_seconds`나 
 ({ref}`실행 미분하기 <fdtd-model-differentiating>` 참고). 기본 설정에서 역방향 미분은 모든 시간
 스텝을 저장하므로 메모리가 스텝 수에 따라 늘어납니다. CPU의 JAX 백엔드에서는 검증 설정만큼 긴
 실행(약 1만 2천 스텝)이 메모리에 들어가지 않았습니다. 긴 실행에는 `Numerics(checkpoint_steps=K)`를
-설정하세요. `K` 스텝 구간을 저장하지 않고 다시 계산하며, JAX와 Torch, CPU와 CUDA 모두에서 쓸 수
+설정하세요. `K` 스텝 구간을 저장하지 않고 다시 계산하며, CPU의 JAX와 Torch에서 쓸 수
 있습니다. `K**L` 스텝 실행은 약 `L * K`개 상태만 저장합니다. 고정 `Duration`이 필요하며
 `DecayStop`과는 함께 쓸 수 없습니다. 구간 일정과 측정한 메모리는
 [체크포인트 기록](../../validation/fdtd/checkpointing.md)에 있고, 이를 거쳐도 이 광원의 미분은
 일반 실행의 값과 1e-12까지 같습니다([검증 기록](../../validation/fdtd/fdtd-mode-source.md)).
+
+`ModeSource`나 `ModeMonitor`를 사용하는 실행에는 CPU가 필요합니다. 별도의
+[Torch CUDA 경로](../../validation/fdtd/general-cuda.md)는 허용된 광원과 관측 범위 안에서만
+체크포인팅을 지원하며, 이 모드 광원과 측정기는 허용하지 않습니다.
 
 ## 정확도
 
