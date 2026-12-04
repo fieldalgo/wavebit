@@ -264,6 +264,14 @@ RETICOLO V10, S4, fmmax의 로컬 사본을 대상으로 조사했습니다.
 `Re(kz/epsilon)`이며, 전기-자기 p 스케일을 포함합니다. 입사 전력은 이 가중치에 진폭 크기의 제곱을 곱한
 합입니다. 단일 `PlaneWave`는 중앙 차수 하나를 비춥니다.
 
-실수 횡방향 파수 벡터에서 유한 적층의 흡수는 `result.absorption`,
-`result.outputs['power_entering'] - result.T.sum(axis=(1, 2))`입니다. 입사·반사 간섭은 `power_entering`에
-포함되므로, 이를 `1-R.sum()`으로 바꾸려면 입사 매질에 손실이 없어야 합니다.
+`IncidentOrders`에서는 `result.outputs['top']`과 `result.outputs['bottom']`으로 경계 전력을 읽습니다.
+유한 적층의 흡수율이 정의되는 경우에는 `result.absorption`으로 읽습니다. 외부 소스만 있고,
+하나의 주기 그룹을 셀에 걸쳐 평균하거나 무한 평면 평균을 구하는 경우입니다. 유한 직사각형이나
+여러 그룹의 셀 평균에서는 이 흡수율이 정의되지 않습니다. 양쪽 외부 매질에 손실이 없으면
+전체 출사 전력을 전체 입사 전력으로 나눈 값을 1에서 뺀 값이며, 외부 매질에 손실이 있으면
+`result.absorption`은 입사·출사 간섭도 포함합니다. [경계 전력 관측](coherent-illumination.md)을 참고하세요.
+
+`power_entering`과 차수별 `T`는 단일 `PlaneWave`의 결과에서만 제공하며,
+`result.absorption = result.outputs['power_entering'] - result.T.sum(axis=(1, 2))`입니다.
+`IncidentOrders`는 이 관측값들을 제공하지 않습니다. 단일 평면파의 `power_entering`을
+`1-R.sum(axis=(1, 2))`으로 바꾸려면 입사 매질에 손실이 없어야 합니다.

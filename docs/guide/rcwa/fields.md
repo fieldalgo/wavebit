@@ -181,11 +181,16 @@ field (the upper layer at an internal interface). They retain the full spatial
 derivative, including at an artificial seam between identical materials. This
 does not define a unique two-sided derivative across a material discontinuity.
 
-Runs with other sources still use concrete source grouping and layer segmentation, and refuse
-a JAX-traced input; this differentiation guarantee does not extend to them. Under eager `jax.grad`
-a dipole's segments are concrete too, so a dipole solve carries no derivative with respect to a
-layer's thickness or the period: it reads exactly zero or leaves out the cell area, and a finite
-difference is the way to read one.
+Runs with other sources use concrete source grouping and layer segmentation, so inputs traced
+under `jax.jit` or `jax.vmap` are refused. Eager `jax.grad` reads the primal values and
+differentiates admitted live inputs, as PyTorch does. Layer-thickness and interior-field
+derivatives have been checked for two plane waves and dipoles; dipole segment thicknesses
+retain their derivatives. A dipole must stay inside its selected host layer, and a sample
+must not cross its singular source plane or a material interface during a smooth derivative.
+A held preparation fixes the cell, wavelengths and source grouping. The
+[coherent-source execution scope](coherent-illumination.md)
+lists the source-specific refusals and measured derivative coverage; it does not promise
+derivatives for every source parameter.
 
 ## Normal components inside a patterned layer
 

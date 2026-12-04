@@ -38,7 +38,7 @@ Instantaneous power flow {math}`\mathbf S(t)` also varies in time. Reflection an
 =\frac12\operatorname{Re}[\mathbf E\times\mathbf H^*].
 ```
 
-The asterisk {math}`{}^*` denotes complex conjugation, and brackets {math}`\langle\;\rangle` denote time averaging. The magnetic field {math}`\mathbf H` in this equation is the physical field in A/m. Wavebit's returned field array contains {math}`Z_0\mathbf H`, so divide it by vacuum impedance {math}`Z_0` before direct substitution. {ref}`Chapter 14 <magnetic-field-units>` explains array units and conversion.
+The asterisk {math}`{}^*` denotes complex conjugation, and brackets {math}`\langle\;\rangle` denote time averaging. The magnetic field {math}`\mathbf H` in this equation is the physical field in A/m. Wavebit's current `field()` and `boundary_fields()` results already contain H in A/m, so use their last three components directly; do not divide them by vacuum impedance {math}`Z_0` again. {ref}`Chapter 14 <magnetic-field-units>` explains the internal normalization and the earlier interface's different field units.
 
 Power through a surface is the integral of the power density's **component normal to that surface**. With unit normal {math}`\hat{\mathbf n}`:
 

@@ -38,7 +38,7 @@
 =\frac12\operatorname{Re}[\mathbf E\times\mathbf H^*].
 ```
 
-별표 {math}`{}^*`는 복소켤레, 꺾쇠괄호 {math}`\langle\;\rangle`는 시간평균입니다. 이 식의 자기장 {math}`\mathbf H`는 A/m 단위의 물리적 자기장입니다. Wavebit가 반환하는 필드 배열의 자기장 성분은 {math}`Z_0\mathbf H`이므로, 이 식에 직접 넣을 때는 진공 임피던스 {math}`Z_0`로 나눕니다. 배열의 단위와 변환은 {ref}`14장 <magnetic-field-units>`에서 설명합니다.
+별표 {math}`{}^*`는 복소켤레, 꺾쇠괄호 {math}`\langle\;\rangle`는 시간평균입니다. 이 식의 자기장 {math}`\mathbf H`는 A/m 단위의 물리적 자기장입니다. 현재 Wavebit의 `field()`와 `boundary_fields()` 결과에는 이미 A/m 단위의 H가 들어 있으므로, 마지막 세 성분을 그대로 사용합니다. 진공 임피던스 {math}`Z_0`로 다시 나누지 않습니다. 내부 정규화와 이전 인터페이스의 다른 필드 단위는 {ref}`14장 <magnetic-field-units>`에서 설명합니다.
 
 면을 통과하는 전력은 전력 밀도의 **면에 수직인 성분**을 적분해서 구합니다. 면의 법선 단위벡터를 {math}`\hat{\mathbf n}`이라 하면:
 

@@ -12,7 +12,7 @@ H=(2N_x+1)(2N_y+1).
 
 For example, `orders=(2, 1)` gives {math}`N_x=2`, {math}`N_y=1`. There are **five** x orders, −2, −1, 0, 1, 2, and **three** y orders, −1, 0, 1, for a total of {math}`H=5\times3=15` components.
 
-Multiple incident orders can expand or shift the actual order window. In that case, inspect `result.reflection.orders_u` and `orders_v` directly.
+For a single `PlaneWave`, `result.reflection.orders_u` and `orders_v` identify the returned orders. `IncidentOrders` instead reports boundary power and requested fields, with `Outputs(diffraction=False)`; its result has no `reflection` or `transmission` observation and exposes no per-group order window. Its incident order labels must fit the declared `Numerics(orders=...)`. Increase those numerical orders and compare the boundary power or field you need; see [multiple incident orders](multiple-beams.md).
 
 ```{figure} ../../figures/learn/learn/10-orders.svg
 :alt: Fourier-order grid and its correspondence to rows and columns of the result array

@@ -67,8 +67,12 @@ differentiation of the whole run (see
 every time step, so its memory grows with the step count: on the JAX backend on a CPU, a run
 as long as the validation setups (about twelve thousand steps) did not fit in memory. For a
 long run, set `Numerics(checkpoint_steps=K)`. It recomputes segments of `K` steps instead of
-storing them, on JAX and on Torch, on a CPU as well as on CUDA, so that a run of `K**L` steps
+storing them, on JAX and on Torch on CPU, so that a run of `K**L` steps
 stores about `L * K` states. It needs a fixed `Duration`, not a `DecayStop`. The
 [checkpointing record](../../validation/fdtd/checkpointing.md) gives the schedule and its
 measured memory; through it, this source's derivatives equal the ordinary scan's to 1e-12
 ([validation record](../../validation/fdtd/fdtd-gaussian-beam.md)).
+
+`GaussianBeam` requires CPU execution. The separate
+[Torch CUDA route](../../validation/fdtd/general-cuda.md) supports checkpointing only
+within its admitted source and observation scope; it does not admit Gaussian beams.
