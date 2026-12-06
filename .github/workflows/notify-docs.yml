@@ -1,0 +1,40 @@
+name: Notify documentation publisher
+
+on:
+  pull_request_target:
+    branches: [main]
+    types: [closed]
+  workflow_call:
+    inputs:
+      version_tag:
+        required: true
+        type: string
+    secrets:
+      FIELDALGO_DOCS_DISPATCH_TOKEN:
+        required: true
+
+permissions: {}
+
+jobs:
+  notify:
+    if: github.event_name != 'pull_request_target' || github.event.pull_request.merged == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Request documentation update
+        env:
+          GH_TOKEN: ${{ secrets.FIELDALGO_DOCS_DISPATCH_TOKEN }}
+          VERSION_TAG: ${{ inputs.version_tag }}
+        shell: bash
+        run: |
+          args=(--repo fieldalgo/website --ref main)
+          if [[ -n "$VERSION_TAG" ]]; then
+            version="${VERSION_TAG#v}"
+            if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(\.post[0-9]+)?$ ]]; then
+              echo "Stable documentation follows final PyPI releases."
+              exit 0
+            fi
+            args+=(-f "release_version=$version")
+          fi
+          : "${GH_TOKEN:?Configure FIELDALGO_DOCS_DISPATCH_TOKEN for the documentation workflow}"
+          gh workflow run wavebit-docs.yml "${args[@]}"
