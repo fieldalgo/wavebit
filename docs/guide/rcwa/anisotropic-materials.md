@@ -579,7 +579,10 @@ which is where this paragraph said it belonged once the solver could be handed a
 exactly this reason. A silent 8x is indistinguishable from a slow machine, and a benchmark that
 cannot say which formulation it measured is not a benchmark. The attribute is
 `solver.formulation_assigned`, `'second_order'` or `'first_order'`, set by every 2D solve and `None`
-before the first one. Both are attributes of the earlier interface's solver. The current
+before the first one. It names the path that ran, not the one requested. An independent scalar,
+nonmagnetic, shape-free region stack under one plane wave, with live materials, takes the direct
+interface path even when `'first_order'` is forced, and reads `'second_order'`
+([`connecting-algorithms.md`](../../theory/rcwa/connecting-algorithms.md) §10). Both are attributes of the earlier interface's solver. The current
 `rcwa.Result` reports the path each wavelength's solve took, `diagnostics['solve_path']`
 (`'1d_te'`, `'1d_tm'`, `'1d_conical'` or `'2d'`), and the check report names the one a run will
 take, `resolved['solve_path']`. It does not report which formulation a 2D solve assigned yet:

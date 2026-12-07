@@ -4388,7 +4388,12 @@ class CoreFactorizationMixin:
                 thickness=self.thickness[keep],
                 answers=Answers.AMPLITUDE if self._answers == Answers.EFFICIENCY else self._answers)
         try:
-            if merge is not None or first_order or self._grating_type != 2:
+            # A forced first-order formulation takes the direct interfaces too: a scalar stack is
+            # the same problem in either, and the first-order kernel labels a layer's modes by
+            # decay and the half-space's seed by branch, so at a complex k_par a layer equal to its
+            # half-space meets it across an interface singular to their difference, and the
+            # tangent through it is lost (connecting-algorithms.md section 10).
+            if merge is not None or self._grating_type != 2:
                 uniform = None
             if uniform is not None:
                 from wavebit.rcwa._engine.uniform_stack import solve as solve_uniform
