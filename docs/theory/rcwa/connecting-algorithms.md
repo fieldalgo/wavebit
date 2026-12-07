@@ -883,6 +883,54 @@ magnetic and double-negative half-spaces, the tolerance, and a mutant of every f
   merge then also takes a real angle's layers -- which is what turns a Rayleigh point inside a
   layer of the lit medium from `NaN` into the exact answer under `jit`
   ([`rayleigh-points.md`](rayleigh-points.md) §5). Eager solves are unchanged, to the bit.
+
+  How far that reaches in ordinary scenes was measured for issue #268 on main `f1519d84`.
+  The scene was a glass substrate (`eps = 2.25`) under air at 633 nm in a 500 nm x 500 nm cell.
+  The permittivity of the layer on the glass was traced under `jax.jit` at exactly 2.25, as
+  an input independent of the substrate's. Seven layer types were measured:
+  - a uniform region stack;
+  - 1 x 4 and 4 x 4 rasters;
+  - a region layer under a 200 nm grating;
+  - a layer with `mu = 1.3` on a substrate with `mu = 1.3`;
+  - a diagonal tensor layer;
+  - the forced first-order formulation.
+
+  Both ETM and SMM were run. The jitted specular `r0` was compared with the eager run's. The
+  `jit(grad)` of `Re r0 + Im r0` was compared with central differences.
+
+  At real angles eager does not merge either, so both runs solve the same layer. The angles
+  were 0.5 rad from the top and 0.9 rad, total internal reflection, from the substrate, at
+  100 nm and 1 um. There `r0` agreed to 3.4e-14 on every type. The derivative agreed to
+  1.1e-8, within the spread between the two central-difference steps. At complex angles up
+  to 1 um, the merged eager run and the unmerged jitted run agreed to 4.4e-14, and the
+  derivatives to 8e-8. There was one exception: ETM under the grating at `theta = 0.9+0.2j`.
+  - At 100 nm and 300 nm the jitted run returned `NaN` with `numerical_finite = False`.
+  - At 1 um it agreed. One part in 1e12 off equality it also agreed.
+  - SMM agreed to 2.0e-14.
+  - An eager `jax.jvp` at the same point refuses with `rcwa.singular`, because the modal
+    derivatives are undefined for zero or opposing square-root modes.
+
+  The run is flagged, not silently wrong.
+
+  The error follows the growth of the layer's exponentials, which shows as eager `|r0|`. On
+  the 1 x 4 raster lit from the substrate:
+
+  | `theta` | Thickness | Eager `\|r0\|` | Error |
+  |---|---|---|---|
+  | `0.9+0.2j` | 2 um | 2.4e4 | 1.5e-12 |
+  | `0.9+0.2j` | 5 um | 3.2e10 | 4.9e-7 |
+  | `0.9+0.2j` | 10 um and up | 5.0e20 at 10 um | `NaN` (ETM), 1.0 (SMM) |
+  | `0.5+0.05j` | up to 20 um | 4.9e5 at 20 um | below 2.2e-11 |
+
+  The limit is therefore a complex in-plane wavevector with growth past about 1e10, as in a
+  pole search or a leaky-mode analysis. Ordinary scenes do not reach it.
+  - A coherent-source run cannot reach it. It is eager only and takes a real `kx`.
+  - Take an exact Rayleigh graze of the substrate inside such a layer under the grating. Eager
+    merges the layer. `jit` returns `NaN` with `numerical_finite = False`, per the contract of
+    [`rayleigh-points.md`](rayleigh-points.md) §5.
+  - Under the grating, `0.5+0.05j` at 20 um is already the next item's patterned knife edge.
+    One part in 1e12 off equality moves the eager `r0` by 0.46, and the jitted run is 0.46 off.
+  - The first-order formulation gets the derivative wrong at exact equality; see the last item.
 - *1 mm, and any knife edge in a patterned layer.* The scene that opened this section moved `r0` by
   7.3e-2 (SMM) and 9.3e-2 (ETM) under the nudge at 1 mm and `theta = 0.5+0.3j`. That is the same
   knife edge, in a layer the merge cannot take, since a grating is not its substrate: its
@@ -902,6 +950,27 @@ magnetic and double-negative half-spaces, the tolerance, and a mutant of every f
   labelling bounds: a lossy tilted uniaxial layer at `theta = 0.3+0.1j` and `(2, 2)` reached 9.4 at
   100 um against a data sensitivity of 2e-13, where uncapped raised `FloatingPointError` or did
   worse.
+
+  The same mismatch reaches a scalar layer of the substrate's own medium. It does so whenever a
+  trace keeps that layer; `jax.grad` is enough, eager included. The two sides label their
+  modes differently:
+  - the layer's modes are split by decay;
+  - the half-space's seed is labelled by the branch.
+
+  At a complex `k_par` the two labellings disagree, so the interface is singular to the
+  difference of the permittivities. Its `|S|` is 4e15 at bit equality and 6e11 one part in
+  1e12 off. The value survives, because the singular part cancels in the cascade. Its tangent
+  does not.
+
+  The scene was `theta = 0.5+0.05j` from the substrate, 20 um, SMM, at exactly 2.25. The
+  derivative of `r0` was wrong by:
+  - 0.36 (eager `jax.grad`) and 0.44 (`jit(grad)`) at `truncation_order = (2, 2)`;
+  - 1.5 at `(0, 2)`;
+  - 1.1e-6 or less at `(2, 0)`, `(1, 0)` and `(0, 0)`.
+
+  One part in 1e12 off equality, the error was 1.3e-6 or less, and at 10 um it was 2.1e-6. The
+  second-order path's direct interface covers this scene, and the first-order path has no such
+  interface.
 
 ## 11. Double-negative layers: the label follows the power
 
