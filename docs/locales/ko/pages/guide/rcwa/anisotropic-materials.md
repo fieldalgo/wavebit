@@ -573,7 +573,10 @@ z 결합 텐서에 `'second_order'`를 강제하면 z 행을 조용히 버리는
 노출되어 있습니다. 소리 없는 8x는 느린 기계와 구별할 수 없으며, 어느 정식화를 측정했는지
 말할 수 없는 벤치마크는 벤치마크가 아닙니다. 해당 속성은
 `solver.formulation_assigned`이며, 값은 `'second_order'` 또는 `'first_order'`이고, 모든 2D 풀이가 설정하며
-첫 풀이 전에는 `None`입니다. 둘 다 이전 인터페이스 솔버의 속성입니다. 현재
+첫 풀이 전에는 `None`입니다. 이 값은 요청한 경로가 아니라 실행된 경로를 가리킵니다. 평면파 하나 아래
+형상이 없는 독립적인 스칼라 비자성 영역 적층이 살아 있는 재료를 쓰면, `'first_order'`를 강제해도 직접
+경계면 경로를 타고 `'second_order'`를 읽습니다
+([`connecting-algorithms.md`](../../theory/rcwa/connecting-algorithms.md) §10). 둘 다 이전 인터페이스 솔버의 속성입니다. 현재
 `rcwa.Result`는 각 파장의 풀이가 택한 경로를 `diagnostics['solve_path']`
 (`'1d_te'`, `'1d_tm'`, `'1d_conical'` 또는 `'2d'`)로 보고하고, check 보고서는 계산이 택할
 경로를 `resolved['solve_path']`로 알려 줍니다. 2D 풀이가 어느 정식화를 배정했는지는 아직 보고하지 않습니다.

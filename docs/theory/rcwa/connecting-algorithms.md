@@ -848,8 +848,8 @@ magnetic and double-negative half-spaces, the tolerance, and a mutant of every f
   Distinct traced inputs stay independent even when their values coincide. Expressions such as
   `eps + 0`, separate leaves of a traced `Problem`, raster values and dispersive models do not
   establish this sharing proof. A separate direct-interface path now handles independent scalar,
-  nonmagnetic region stacks with no shapes under material transformations (second-order,
-  single plane wave). It rationalizes TE reflection as `(epsilon_a-epsilon_b)/(q_a+q_b)^2`,
+  nonmagnetic region stacks with no shapes under material transformations (single plane
+  wave; either formulation since 2026-12-08, see the last item). It rationalizes TE reflection as `(epsilon_a-epsilon_b)/(q_a+q_b)^2`,
   and the corresponding TM difference of squares, retaining a nonzero contrast tangent at
   zero contrast. A two-face recursion uses decaying exponentials and supplies R/T, fields
   and both SMM ports consistently. No independent input is merged or detached. For the
@@ -968,9 +968,21 @@ magnetic and double-negative half-spaces, the tolerance, and a mutant of every f
   - 1.5 at `(0, 2)`;
   - 1.1e-6 or less at `(2, 0)`, `(1, 0)` and `(0, 0)`.
 
-  One part in 1e12 off equality, the error was 1.3e-6 or less, and at 10 um it was 2.1e-6. The
-  second-order path's direct interface covers this scene, and the first-order path has no such
-  interface.
+  One part in 1e12 off equality, the error was 1.3e-6 or less, and at 10 um it was 2.1e-6.
+
+  Since 2026-12-08 a forced `formulation='first_order'` takes the direct interface path for
+  every scene that path covers, as `'auto'` does. Those scenes are independent scalar,
+  nonmagnetic, shape-free region stacks under one plane wave. The first-order kernel was left
+  out of that path by scope, not for a reason in the physics: a scalar stack is the same
+  problem in either formulation. Before the change the 20 um, `eps = 9`, `theta = 0.9+0.2j`
+  slab of `tests/rcwa/test_uniform_interfaces.py` came out of the first-order kernel at
+  `|r0| = 4.9e15` against an exact 6.8e51. It now matches the 120-digit values and tangents to
+  1e-12 at `truncation_order = (2, 0)` and `(2, 2)`, ETM and SMM, from either side.
+
+  `formulation_assigned` then reads `'second_order'`: the direct path stores its field records
+  in that layout, and the attribute names the reconstruction that ran. The mismatch remains
+  wherever the direct path does not reach: a first-order stack that also holds a tensor, a
+  magnetic or a patterned layer keeps its kernel's labels.
 
 ## 11. Double-negative layers: the label follows the power
 

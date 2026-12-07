@@ -23,21 +23,29 @@ def problem(eps, *, side='bottom', pol='s', thickness=20000.):
         outputs=rcwa.Outputs(fields=True))
 
 
+# A forced first-order formulation takes the same direct interfaces: its own kernel labels the
+# layer's modes by decay and the half-space's seed by branch, and at a complex k_par equal media
+# then meet across an interface singular to their difference (|S| 4e15). Orders in y, (2, 2),
+# are where that kernel's tangent went 0.36 off at exactly equal permittivity.
+@pytest.mark.parametrize('formulation,orders', [('auto', (2, 0)), ('first_order', (2, 0)),
+                                                ('first_order', (2, 2))])
 @pytest.mark.parametrize('algorithm', ['etm', 'smm'])
 @pytest.mark.parametrize('side', ['bottom', 'top'])
 @pytest.mark.parametrize('pol', ['s', 'p'])
-def test_independent_slab_values_fields_and_tangents(algorithm, side, pol):
+def test_independent_slab_values_fields_and_tangents(algorithm, side, pol, formulation, orders):
     jax = pytest.importorskip('jax')
     import jax.numpy as jnp
     with jax.enable_x64(True):
         prepared = rcwa.prepare(problem(9., side=side, pol=pol), backend='jax',
-                                numerics=rcwa.Numerics(orders=(2,0), algorithm=algorithm))
+                                numerics=rcwa.Numerics(orders=orders, algorithm=algorithm,
+                                                       formulation=formulation))
         z = np.asarray(REFERENCE['z'])
         def run(e):
             result = prepared.run(problem(e, side=side, pol=pol))
             assert result.diagnostics['half_space_merge'][0] is None
-            r = getattr(result.reflection, 'amplitude_ratio_'+pol).ravel()[2]
-            t = getattr(result.transmission, 'amplitude_ratio_'+pol).ravel()[2]
+            r = getattr(result.reflection, 'amplitude_ratio_'+pol).ravel()
+            t = getattr(result.transmission, 'amplitude_ratio_'+pol).ravel()
+            r, t = r[r.size // 2], t[t.size // 2]
             field = result.field(x=[0.], y=[0.], z=z if side == 'bottom' else 20000-z).values.reshape((-1,6))
             if pol == 's':
                 f = jnp.stack((field[:,1], field[:,3]*Z0*(1 if side=='bottom' else -1), field[:,5]*Z0), axis=-1)
